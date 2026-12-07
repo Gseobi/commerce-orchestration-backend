@@ -25,6 +25,14 @@ class TenantOrderAuditService implements TenantOrderAuditRecorder {
         record(merchantId, orderId, "TENANT_PAYMENT_APPROVED", "Verified payment approval recorded.");
     }
 
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordSettlementRequeued(long merchantId, long orderId, long outboxId, long deadLetterVersion,
+            String actorId) {
+        record(merchantId, orderId, "TENANT_SETTLEMENT_REQUEUED",
+                "outboxId=%d deadLetterVersion=%d actorId=%s".formatted(outboxId, deadLetterVersion, actorId));
+    }
+
     private void record(long merchantId, long orderId, String action, String detail) {
         jdbc.sql("""
                 insert into audit_logs (ownership_mode, merchant_id, order_id, action, detail, created_at, updated_at)

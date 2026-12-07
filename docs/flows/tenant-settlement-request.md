@@ -21,7 +21,12 @@ Relay는 DB에서 이벤트를 선점하고 `PROCESSING` 상태 및 lease를 커
 `DEAD_LETTER`에 도달해도 이전 버전으로 재등록할 수 없습니다.
 재발행 후에도 정산 consumer는 같은 outbox ID로 정산 요청을 한 건만 유지합니다.
 
-운영자 HTTP 진입점, 권한 확인 어댑터, 재등록 감사 이력은 후속 범위입니다.
+내부 운영자 진입점 `TenantSettlementRecoveryApplication.requeue`는 신뢰할 수 있는
+인증 경계에서 받은 actor ID로 활성 가맹점 membership의 `WRITE`를 확인합니다.
+재등록에 성공하면 `TENANT_SETTLEMENT_REQUEUED` 감사 기록을 같은 트랜잭션에서
+저장합니다. 감사에는 가맹점·주문, Outbox ID, 재등록 전 버전, actor ID를 남깁니다.
+감사가 실패하면 재등록도 롤백됩니다. 권한 거부나 버전 불일치로 상태가 바뀌지
+않은 요청은 성공 감사로 기록하지 않습니다. 운영자 HTTP와 OIDC 연결은 후속 범위입니다.
 
 ## 격리 환경에서 재현
 
