@@ -13,6 +13,7 @@ import io.github.gseobi.commerce.orchestration.auth.controller.AuthController;
 import io.github.gseobi.commerce.orchestration.config.AppSecurityProperties;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantAccessApplication;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantApplication;
+import io.github.gseobi.commerce.orchestration.order.api.TenantOrderQuery;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -33,12 +34,13 @@ class SecurityModeTest {
         runner.run(context -> {
             assertThat(context).hasNotFailed().hasSingleBean(org.springframework.security.web.SecurityFilterChain.class)
                     .doesNotHaveBean(JwtTokenProvider.class).doesNotHaveBean(AuthController.class)
-                    .doesNotHaveBean(JwtAuthenticationFilter.class);
+                    .doesNotHaveBean(JwtAuthenticationFilter.class).doesNotHaveBean(MerchantOrderController.class);
             var mvc = MockMvcBuilders.webAppContextSetup(context.getSourceApplicationContext())
                     .apply(springSecurity()).build();
             assertThat(mvc.perform(post("/api/auth/token")).andReturn().getResponse().getStatus()).isEqualTo(401);
             assertThat(mvc.perform(get("/api/orders/1")).andReturn().getResponse().getStatus()).isEqualTo(401);
             assertThat(mvc.perform(get("/api/merchants/1/stores/1")).andReturn().getResponse().getStatus()).isEqualTo(401);
+            mvc.perform(get("/api/merchants/1/orders/1")).andExpect(status().isUnauthorized());
         });
     }
 
@@ -85,7 +87,10 @@ class SecurityModeTest {
                     mvc.perform(get("/api/merchants/1/stores/1")
                                     .header("Authorization", "Bearer " + token))
                             .andExpect(status().isForbidden());
+                    mvc.perform(get("/api/merchants/1/orders/1").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isForbidden());
                     assertThat(context).doesNotHaveBean(MerchantStoreController.class)
+                            .doesNotHaveBean(MerchantOrderController.class)
                             .doesNotHaveBean(MerchantRequestAccessAdapter.class);
                 });
     }
@@ -142,7 +147,8 @@ class SecurityModeTest {
     @EnableConfigurationProperties(AppSecurityProperties.class)
     @Import({SecurityConfig.class, OidcSecurityConfig.class, JwtTokenProvider.class, JwtAuthenticationFilter.class,
             AuthController.class, RequestTraceFilter.class, RestAuthenticationEntryPoint.class,
-            RestAccessDeniedHandler.class, MerchantStoreController.class, MerchantRequestAccessAdapter.class})
+            RestAccessDeniedHandler.class, MerchantStoreController.class, MerchantOrderController.class,
+            MerchantRequestAccessAdapter.class})
     static class Bootstrap {
         @Bean
         ObjectMapper objectMapper() {
@@ -152,6 +158,11 @@ class SecurityModeTest {
         @Bean
         MerchantApplication merchants() {
             return mock(MerchantApplication.class);
+        }
+
+        @Bean
+        TenantOrderQuery tenantOrders() {
+            return mock(TenantOrderQuery.class);
         }
 
         @Bean
