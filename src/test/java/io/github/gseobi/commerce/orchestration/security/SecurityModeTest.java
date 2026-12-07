@@ -13,6 +13,7 @@ import io.github.gseobi.commerce.orchestration.auth.controller.AuthController;
 import io.github.gseobi.commerce.orchestration.config.AppSecurityProperties;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantAccessApplication;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantApplication;
+import io.github.gseobi.commerce.orchestration.order.api.TenantOrderCommands;
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderQuery;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -41,6 +42,7 @@ class SecurityModeTest {
             assertThat(mvc.perform(get("/api/orders/1")).andReturn().getResponse().getStatus()).isEqualTo(401);
             assertThat(mvc.perform(get("/api/merchants/1/stores/1")).andReturn().getResponse().getStatus()).isEqualTo(401);
             mvc.perform(get("/api/merchants/1/orders/1")).andExpect(status().isUnauthorized());
+            mvc.perform(post("/api/merchants/1/orders")).andExpect(status().isUnauthorized());
         });
     }
 
@@ -86,6 +88,8 @@ class SecurityModeTest {
                             .createAccessToken("actor-1", java.util.List.of("ROLE_ADMIN"));
                     mvc.perform(get("/api/merchants/1/stores/1")
                                     .header("Authorization", "Bearer " + token))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(post("/api/merchants/1/orders").header("Authorization", "Bearer " + token))
                             .andExpect(status().isForbidden());
                     mvc.perform(get("/api/merchants/1/orders/1").header("Authorization", "Bearer " + token))
                             .andExpect(status().isForbidden());
@@ -163,6 +167,11 @@ class SecurityModeTest {
         @Bean
         TenantOrderQuery tenantOrders() {
             return mock(TenantOrderQuery.class);
+        }
+
+        @Bean
+        TenantOrderCommands tenantOrderCommands() {
+            return mock(TenantOrderCommands.class);
         }
 
         @Bean

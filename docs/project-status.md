@@ -1,6 +1,6 @@
 # Project Status / 현재 구현 기준선
 
-- 구현 기준: PR #30 병합 후 V18 스키마 및 가맹점 주문 상세 HTTP
+- 구현 기준: V19 요청 키 기반 가맹점 주문 생성 및 주문 상세 HTTP
 - 제품화 단계: `P0 In Progress`. 실서비스 출시 완료가 아닙니다.
 
 ## Implemented / 구현된 범위
@@ -26,11 +26,11 @@
 |---|---|---|
 | `disabled` (기본) | demo 발급 bean 없음 | GET `/actuator/health`, `/error` 외 차단 |
 | `demo` | 호출자가 username/role을 지정하는 데모 JWT | local/test/integration-test opt-in. 기존 주문 JWT, 전역 admin ADMIN 보호 |
-| `oidc` | 외부 access token 검증만 수행. authority 자동 매핑 없음 | 스토어·주문 상세·정산 DLQ 조회는 READ, 정산 DLQ 재등록은 WRITE membership 필요. 유효 token도 legacy business/admin `403` |
+| `oidc` | 외부 access token 검증만 수행. authority 자동 매핑 없음 | 스토어·주문 상세·정산 DLQ 조회는 READ, 주문 생성·정산 DLQ 재등록은 WRITE membership 필요. 유효 token도 legacy business/admin `403` |
 
 `demo`는 production identity가 아닙니다. `prod`/`production` + demo는 startup 실패입니다.
 OIDC에서 invalid/missing token은 protected 요청에 `401`이며, token의 role/scope/merchantId로
-권한을 만들지 않습니다. OIDC 업무 경로는 [스토어 조회](productization/merchant-tenant-http-access.md), [주문 상세](productization/tenant-order-read-boundary.md), [정산 DLQ 조회·재등록](flows/tenant-settlement-request.md#운영자-http)입니다.
+권한을 만들지 않습니다. OIDC 업무 경로는 [스토어 조회](productization/merchant-tenant-http-access.md), [주문 상세](productization/tenant-order-read-boundary.md), [주문 생성](productization/tenant-order-write-boundary.md#oidc-주문-생성), [정산 DLQ 조회·재등록](flows/tenant-settlement-request.md#운영자-http)입니다.
 외부 JWKS rotation은 fixture로 검증했지만 demo signing-key rotation은 미구현입니다.
 
 ## Local Verification / 재현 명령
@@ -71,7 +71,7 @@ HB3a 내부 주문 조회에 이어 [HB3b 내부 생성·취소](productization/
 [정산 요청과 relay 복구](flows/tenant-settlement-request.md)까지 연결했습니다.
 운영 승인 verifier, 가맹점 결제 HTTP, 가맹점 알림은 V14 worker를 테스트용 어댑터로 검증합니다. 실제 채널·수신처 연동과 지급·대사가 남아 있습니다.
 실제 IdP는 후보 비교만 진행하며 선택·계정 생성·설치·운영 연결은 별도 승인입니다.
-가맹점 주문 상세 조회를 제공합니다. 공개 주문 생성 전에는 생성 요청 키와 재호출 계약을 검증합니다. 실제 계정·가입·초대는 후속 범위입니다.
+가맹점 주문 상세 조회와 요청 키 기반 생성을 제공합니다. 가맹점 주문 취소 HTTP, 실제 계정·가입·초대는 후속 범위입니다.
 달성률과 후속 PR 순서는 [SaaS 진척도와 후속 작업](productization/saas-progress.md)에서 확인합니다.
 모듈별 잔여 설계·trade-off·출시 조건은 [제품 완성도 점검](productization/product-readiness-review.md)을 참고합니다.
 P0 완료 전 catalog/inventory/payment/shipping 제품 모듈을 완료로 표현하지 않습니다.

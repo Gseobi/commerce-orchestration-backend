@@ -14,7 +14,7 @@ notification/outbox `PROCESSING` claim, Outbox publisher adapter 분리가 추�
 [Product Readiness Review](productization/product-readiness-review.md)에서 모듈별 잔여 설계·트레이드오프·출시 blocker를 확인합니다.
 
 현재는 제품화 P0 진행 중입니다. merchant/store(V7), membership(V8), OIDC Resource Server는
-main 기준 OIDC 스토어·주문 상세·정산 DLQ 조회와 DLQ 재등록을 제공합니다.
+main 기준 OIDC 스토어·주문 상세·정산 DLQ 조회, 주문 생성과 DLQ 재등록을 제공합니다.
 V18은 내부 초기 운영자 등록과 회수·감사까지 지원합니다. 공개 membership 관리 API와 실제 IdP 연결은 후속 범위입니다.
 V9 ownership 제약/LEGACY guard와 [HB3a 내부 tenant 주문 header 조회](productization/tenant-order-read-boundary.md)는 구현했습니다.
 [HB3b 내부 주문 생성·취소](productization/tenant-order-write-boundary.md)를 구현했습니다.
