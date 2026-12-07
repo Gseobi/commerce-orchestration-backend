@@ -10,6 +10,18 @@ Spring Boot 기반 commerce orchestration backend입니다.
 현재는 P0 foundation 진행 중이며 재고·실제 PG·배송 기능이나 실서비스 출시가 완료된 상태는 아닙니다.
 [현재 구현 기준선](/docs/project-status.md)과 [제품화 Roadmap](/docs/productization/README.md)을 먼저 확인합니다.
 
+## 제품화 P0 실습 · 가맹점 결제 승인 → 정산 요청
+
+검증된 승인은 주문 `PAID`, 결제 `APPROVED`, 감사 기록, 정산 요청 outbox를 함께 커밋합니다. Kafka consumer는 동일 요청을 다시 받아도 내부 정산 행을 한 건만 만들며, relay는 만료된 lease를 회수하고 이전 worker의 완료 처리를 차단합니다.
+
+Java 21, Docker daemon, Python 3이 있는 환경에서 다음 명령으로 격리된 PostgreSQL과 Kafka를 띄워 검증합니다.
+
+```bash
+./scripts/demo-tenant-settlement.sh
+```
+
+fixture verifier를 사용하는 내부 흐름입니다. 운영 PG 연결, 가맹점 결제 HTTP API, 지급·대사는 후속 범위입니다. [데모 결과와 복구 계약](docs/flows/tenant-settlement-request.md), [확인할 테스트](docs/verification-matrix.md#tenant-settlement-request-and-relay-recovery)를 참고하세요.
+
 핵심 포인트는 세 가지입니다.
 
 - **무엇을 제어하나:**  

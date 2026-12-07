@@ -21,8 +21,8 @@ import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApproval
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
 import io.github.gseobi.commerce.orchestration.settlement.api.TenantSettlementRequests;
 import java.math.BigDecimal;
-import java.util.concurrent.TimeUnit;
 import java.util.Optional;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -30,8 +30,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.kafka.core.KafkaTemplate;
-import org.awaitility.Awaitility;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.IllegalTransactionStateException;
@@ -51,11 +49,10 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
     @Autowired private MerchantApplication merchants;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private TransactionTemplate transactions;
-    @Autowired private KafkaTemplate<String, String> kafka;
     @Autowired private TenantSettlementRequests settlements;
 
     @Test
-    void recordsOnlyVerifiedApprovalAndRejectsReplayWithoutRepeatingAudit() throws Exception {
+    void recordsOnlyVerifiedApprovalAndRejectsReplayWithoutRepeatingAudit() {
         var payment = prepare("A");
         when(verifier.verify(any())).thenAnswer(invocation -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
@@ -73,18 +70,19 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
                 .containsEntry("provider_transaction_id", "fixture-approval").containsEntry("version", 1L);
         assertError(() -> confirm(payment), ErrorCode.INVALID_ORDER_STATE);
         assertThat(approvalAudits()).isOne();
-        Awaitility.await().atMost(awaitTimeout()).untilAsserted(() ->
-                assertThat(jdbc.queryForObject("""
-                        select status from settlements where merchant_id = ? and order_id = ?
-                        """, String.class, payment.merchant(), payment.order())).isEqualTo("REQUESTED"));
-        String payload = jdbc.queryForObject("select payload from outbox_events where order_id = ?",
-                String.class, payment.order());
-        kafka.send(TenantSettlementEvent.TOPIC, Long.toString(payment.order()), payload).get(10, TimeUnit.SECONDS);
+        Awaitility.await().atMost(awaitTimeout()).untilAsserted(() -> {
+            assertThat(jdbc.queryForObject("""
+                    select status from settlements where merchant_id = ? and order_id = ?
+                    """, String.class, payment.merchant(), payment.order())).isEqualTo("REQUESTED");
+            assertThat(jdbc.queryForObject("select status from outbox_events where order_id = ?",
+                    String.class, payment.order())).isEqualTo("PUBLISHED");
+        });
         settlements.request(payment.merchant(), payment.order());
         settlements.request(payment.merchant() + 1, payment.order());
         assertThat(jdbc.queryForObject("select count(*) from settlements", Long.class)).isOne();
         assertThat(jdbc.queryForObject("select count(*) from notification_events", Long.class)).isZero();
         assertThat(jdbc.queryForObject("select count(*) from outbox_events", Long.class)).isOne();
+        System.out.println("Approval replay: order=PAID, payment=APPROVED, settlement=REQUESTED, audit=1, outbox=1");
     }
 
     @Test

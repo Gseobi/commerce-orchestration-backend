@@ -11,3 +11,21 @@ Kafka 전송은 at-least-once를 전제로 합니다. 운영 배포에서는 브
 Relay는 DB에서 이벤트를 선점하고 `PROCESSING` 상태 및 lease를 커밋한 뒤 Kafka를 호출합니다. lease에는 기존 outbox 버전을 사용합니다. DB 시각으로 lease가 만료되면 다른 worker가 새 버전으로 회수합니다. 이전 버전을 보유한 worker와 이미 만료된 worker의 완료 업데이트는 거부됩니다.
 
 전송 오류는 기존 outbox 설정의 backoff와 최대 재시도 횟수를 사용합니다. 한도를 넘으면 `DEAD_LETTER`에 남으며 가맹점 범위의 수동 재처리는 후속 범위입니다. 발행 성공 후 완료 기록 전 프로세스가 멈추면 Kafka에 재발행할 수 있고 consumer의 DB 제약으로 정산 행은 중복 생성되지 않습니다. 기본 lease는 90초이며 운영 설정은 Kafka producer의 최대 대기 시간을 고려해 결정합니다.
+
+## 격리 환경에서 재현
+
+```bash
+./scripts/demo-tenant-settlement.sh
+```
+
+이 스크립트는 Java 21, Docker, Python 3이 필요합니다. Testcontainers가 빈 PostgreSQL과 Kafka를 시작하며 Flyway V1~V12를 적용합니다. 기존 Compose DB를 대상으로 실행하지 않습니다.
+
+| 시나리오 | 기대 결과 |
+|---|---|
+| fixture 승인 및 승인 재호출 | 주문 `PAID`, 결제 `APPROVED`, 정산 `REQUESTED`, 승인 감사 1건, outbox 1건 |
+| 정산 요청 재전달 | 동일 outbox에 연결된 정산 행 1건 |
+| outbox 쓰기 실패 | 주문 `PAYMENT_PENDING`, 결제 `READY`, 승인 감사·outbox 0건 |
+| worker 중단과 lease 만료 | 새 worker가 같은 outbox를 회수, 이전 worker의 완료는 거부, 정산 행 1건 |
+| Kafka 발행 실패 결과 | backoff 중 선점 불가, 한도 도달 시 `DEAD_LETTER` |
+
+정상 경로는 테스트 Kafka 브로커를 사용합니다. worker 중단은 lease 시간을 DB에서 만료시켜 재현하고, 발행 실패 테스트는 실패 결과를 주입합니다. 실제 운영 브로커 장애와 처리량 측정은 별도 검증입니다.

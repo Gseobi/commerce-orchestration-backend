@@ -18,7 +18,7 @@ main 기준 foundation 이후 OIDC-only 스토어 GET과 membership adapter를 �
 membership 관리 API/실제 IdP 연결/기존 거래 데이터 tenant ownership은 미완료입니다.
 V9 ownership 제약/LEGACY guard와 [HB3a 내부 tenant 주문 header 조회](productization/tenant-order-read-boundary.md)는 구현했습니다.
 [HB3b 내부 주문 생성·취소](productization/tenant-order-write-boundary.md)를 구현했습니다.
-하위 모듈/event/worker/HTTP의 전체 전파는 아직 미완료입니다.
+[가맹점 승인 → 정산 요청 데모](flows/tenant-settlement-request.md)에서 Kafka 발행, 중복 처리 및 lease 복구 범위를 확인합니다.
 [Merchant HTTP Access](productization/merchant-tenant-http-access.md)에서 새 slice의 범위를 확인합니다.
 [Project Status](project-status.md)를 최신 구현 안내의 entrypoint로 사용합니다.
 [문서 감사 보고서](verification/documentation-current-state-audit.md)는 이번 점검 범위와 수치를 기록합니다.
