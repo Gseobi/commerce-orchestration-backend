@@ -1,9 +1,11 @@
 package io.github.gseobi.commerce.orchestration.outbox.service;
 
 import io.github.gseobi.commerce.orchestration.outbox.api.OutboxPublishResult;
+import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementDeadLetterQuery;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementRecovery;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
 import org.springframework.beans.factory.annotation.Value;
@@ -13,7 +15,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
-class TenantSettlementDeliveryStore implements TenantSettlementRecovery {
+class TenantSettlementDeliveryStore implements TenantSettlementRecovery, TenantSettlementDeadLetterQuery {
 
     private final JdbcTemplate jdbc;
     private final long leaseMillis;
@@ -86,6 +88,20 @@ class TenantSettlementDeliveryStore implements TenantSettlementRecovery {
                 returning order_id
                 """, (rs, row) -> rs.getLong("order_id"), outboxId, merchantId,
                 TenantSettlementEvent.TOPIC, expectedVersion).stream().mapToLong(Long::longValue).findFirst();
+    }
+
+    @Override
+    public List<DeadLetter> findAfter(long merchantId, long afterOutboxId) {
+        return jdbc.query("""
+                select id, version, failure_code
+                from outbox_events
+                where ownership_mode = 'TENANT' and merchant_id = ?
+                  and topic = ? and event_type = 'TENANT_SETTLEMENT_REQUESTED'
+                  and status = 'DEAD_LETTER' and id > ?
+                order by id
+                limit 100
+                """, (rs, row) -> new DeadLetter(rs.getLong("id"), rs.getLong("version"),
+                rs.getString("failure_code")), merchantId, TenantSettlementEvent.TOPIC, afterOutboxId);
     }
 
     record Delivery(long id, long orderId, String payload, int retryCount, long version) {

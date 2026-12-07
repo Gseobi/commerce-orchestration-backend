@@ -3,6 +3,7 @@ package io.github.gseobi.commerce.orchestration.outbox.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.gseobi.commerce.orchestration.admin.api.TenantSettlementDeadLetterApplication;
 import io.github.gseobi.commerce.orchestration.admin.api.TenantSettlementRecoveryApplication;
 import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
 import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
@@ -17,6 +18,7 @@ import io.github.gseobi.commerce.orchestration.merchant.repository.MerchantMembe
 import io.github.gseobi.commerce.orchestration.order.api.CreateTenantOrderCommand;
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderCommands;
 import io.github.gseobi.commerce.orchestration.outbox.api.OutboxPublishResult;
+import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementDeadLetterQuery.DeadLetter;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementOutbox;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementRecovery;
@@ -46,6 +48,7 @@ class TenantSettlementLeaseIntegrationTest extends TestcontainersIntegrationSupp
     @Autowired private TenantSettlementOutbox outbox;
     @Autowired private TenantSettlementRecovery recovery;
     @Autowired private TenantSettlementRecoveryApplication operatorRecovery;
+    @Autowired private TenantSettlementDeadLetterApplication operatorDeadLetters;
     @Autowired private MerchantMembershipRepository memberships;
     @Autowired private TenantSettlementRequests settlements;
     @Autowired private MerchantApplication merchants;
@@ -177,6 +180,60 @@ class TenantSettlementLeaseIntegrationTest extends TestcontainersIntegrationSupp
     }
 
     @Test
+    void listsOnlyAuthorizedMerchantSettlementDeadLettersAndUsesOutboxIdCursor() {
+        long merchantId = merchants.registerMerchant(new MerchantRegistrationCommand("LEAD", "Lead", "UTC")).id();
+        long storeId = merchants.registerStore(new StoreRegistrationCommand(merchantId, "STORE", "Store")).id();
+        var viewer = memberships.saveAndFlush(new MerchantMembership(merchantId, "viewer", MembershipRole.VIEWER));
+        memberships.saveAndFlush(new MerchantMembership(merchantId, "operator", MembershipRole.OPERATOR));
+
+        var event = prepareRequest(merchantId, storeId);
+        var first = store.claim().orElseThrow();
+        var failure = OutboxPublishResult.failure("Timeout", "simulated");
+        assertThat(store.finish(first, failure, true, 0)).isTrue();
+        prepareRequest(merchantId, storeId);
+        var second = store.claim().orElseThrow();
+        assertThat(store.finish(second, failure, true, 0)).isTrue();
+
+        var foreignEvent = prepareRequest();
+        memberships.saveAndFlush(new MerchantMembership(foreignEvent.merchantId(), "foreign", MembershipRole.OPERATOR));
+        var foreign = store.claim().orElseThrow();
+        assertThat(store.finish(foreign, failure, true, 0)).isTrue();
+        prepareRequest(merchantId, storeId); // READY is outside the DLQ.
+
+        jdbc.update("""
+                insert into outbox_events
+                    (ownership_mode, merchant_id, order_id, topic, event_type, payload, status, created_at, updated_at)
+                values ('TENANT', ?, ?, ?, 'OTHER_EVENT', '{}', 'DEAD_LETTER', current_timestamp, current_timestamp)
+                """, merchantId, event.orderId(), TenantSettlementEvent.TOPIC);
+        long legacyOrderId = Objects.requireNonNull(jdbc.queryForObject("""
+                insert into orders (customer_id, total_amount, currency, status, created_at, updated_at)
+                values ('fixture', 10, 'KRW', 'PAID', current_timestamp, current_timestamp)
+                returning id
+                """, Long.class));
+        jdbc.update("""
+                insert into outbox_events (order_id, topic, event_type, payload, status, created_at, updated_at)
+                values (?, ?, 'TENANT_SETTLEMENT_REQUESTED', '{}', 'DEAD_LETTER', current_timestamp, current_timestamp)
+                """, legacyOrderId, TenantSettlementEvent.TOPIC);
+
+        var firstResult = new DeadLetter(first.id(), first.version(), "Timeout");
+        var secondResult = new DeadLetter(second.id(), second.version(), "Timeout");
+        assertThat(operatorDeadLetters.list(merchantId, "viewer", 0)).containsExactly(firstResult, secondResult);
+        assertThat(operatorDeadLetters.list(merchantId, "operator", first.id())).containsExactly(secondResult);
+        assertThat(operatorDeadLetters.list(merchantId, "operator", second.id())).isEmpty();
+        assertThatThrownBy(() -> operatorDeadLetters.list(merchantId, "foreign", 0))
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(ErrorCode.FORBIDDEN);
+
+        viewer.revoke();
+        memberships.saveAndFlush(viewer);
+        assertThatThrownBy(() -> operatorDeadLetters.list(merchantId, "viewer", 0))
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(ErrorCode.FORBIDDEN);
+
+        assertThat(operatorRecovery.requeue(merchantId, "operator", firstResult.outboxId(), firstResult.version()))
+                .isTrue();
+        assertThat(operatorDeadLetters.list(merchantId, "operator", 0)).containsExactly(secondResult);
+    }
+
+    @Test
     void auditWriteFailureRollsBackTheRequeue() {
         var event = prepareRequest();
         var delivery = store.claim().orElseThrow();
@@ -209,6 +266,10 @@ class TenantSettlementLeaseIntegrationTest extends TestcontainersIntegrationSupp
     private TenantSettlementEvent prepareRequest() {
         long merchant = merchants.registerMerchant(new MerchantRegistrationCommand("LEASE", "Lease", "UTC")).id();
         long storeId = merchants.registerStore(new StoreRegistrationCommand(merchant, "STORE", "Store")).id();
+        return prepareRequest(merchant, storeId);
+    }
+
+    private TenantSettlementEvent prepareRequest(long merchant, long storeId) {
         long order = orders.create(merchant, new CreateTenantOrderCommand(storeId, "fixture",
                 BigDecimal.TEN, "KRW")).orderId();
         return Objects.requireNonNull(transactions.execute(tx -> {
