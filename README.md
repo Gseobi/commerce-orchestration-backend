@@ -10,6 +10,17 @@ Spring Boot 기반 commerce orchestration backend입니다.
 현재는 P0 foundation 진행 중이며 재고·실제 PG·배송 기능이나 실서비스 출시가 완료된 상태는 아닙니다.
 [현재 구현 기준선](/docs/project-status.md)과 [제품화 Roadmap](/docs/productization/README.md)을 먼저 확인합니다.
 
+## 현재 구현 범위
+
+| 영역 | 제공 범위 |
+|---|---|
+| 가맹점 API | OIDC로 스토어·주문 헤더·정산 DLQ를 조회하고 정산 DLQ를 재등록합니다. 조회는 READ, 재등록은 WRITE membership을 확인합니다. |
+| 정산·알림 | 승인 후 내부 정산 요청과 알림 intent를 만들고, 재전달의 중복을 방지합니다. 알림은 수신처 UUID를 고정하고 전달 직전에 활성 상태를 다시 확인합니다. 발송 경계는 테스트용 어댑터로 검증했습니다. |
+| 가맹점 운영 | 내부 초기 운영자 등록·회수와 변경 감사를 지원합니다. 수신처와 제공자 credential은 가맹점 범위의 참조로 관리합니다. |
+
+실제 PG 실행, 실제 알림 채널·비밀 저장소 연결, 공개 주문 생성과 회원 초대는 후속 범위입니다.
+[구현 기준선](docs/project-status.md) · [API 명세](docs/openapi/openapi.yaml) · [후속 작업](docs/productization/saas-progress.md)
+
 ## 제품화 P0 실습 · 가맹점 결제 승인 → 정산 요청
 
 검증된 승인은 주문 `PAID`, 결제 `APPROVED`, 감사 기록, 정산 요청 outbox를 함께 커밋합니다. Kafka consumer는 동일 요청을 다시 받아도 내부 정산 행을 한 건만 만들며, relay는 만료된 lease를 회수하고 이전 worker의 완료 처리를 차단합니다.
@@ -499,6 +510,9 @@ DB 스키마는 Flyway migration을 기준으로 관리합니다.
 - 초기 스키마: [V1__init.sql](src/main/resources/db/migration/V1__init.sql)
 - outbox retry / dead-letter 변경: [V2__outbox_retry_dead_letter.sql](src/main/resources/db/migration/V2__outbox_retry_dead_letter.sql)
 - notification admin policy 변경: [V3__notification_admin_policy.sql](src/main/resources/db/migration/V3__notification_admin_policy.sql)
+- 가맹점 소유권 및 주문 스냅샷: [V9](src/main/resources/db/migration/V9__commerce_ownership_boundary.sql) · [V10](src/main/resources/db/migration/V10__tenant_order_store_snapshot.sql)
+- 가맹점 수신처·credential 참조: [V15](src/main/resources/db/migration/V15__tenant_notification_recipient_bindings.sql) · [V16](src/main/resources/db/migration/V16__merchant_provider_credential_references.sql)
+- 알림 수신처 고정·운영자 감사: [V17](src/main/resources/db/migration/V17__tenant_notification_pinned_recipient.sql) · [V18](src/main/resources/db/migration/V18__merchant_membership_audit.sql)
 
 애플리케이션 기본/로컬/통합 테스트 프로필은 Flyway를 적용한 뒤 JPA `ddl-auto=validate`로 매핑 정합성을 확인합니다.  
 단위 테스트용 `test` 프로필만 H2 `create-drop`과 `flyway disabled`를 유지합니다.
