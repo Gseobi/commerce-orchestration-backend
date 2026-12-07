@@ -18,8 +18,11 @@ import io.github.gseobi.commerce.orchestration.order.api.TenantOrderQuery;
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier;
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier.Candidate;
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier.Evidence;
+import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
+import io.github.gseobi.commerce.orchestration.settlement.api.TenantSettlementRequests;
 import java.math.BigDecimal;
 import java.util.Optional;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -35,7 +38,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Tag("integration")
 @ActiveProfiles("integration-test")
-@SpringBootTest
+@SpringBootTest(properties = "app.tenant-settlement.enabled=true")
 class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupport {
 
     @MockitoBean private TenantPaymentApprovalVerifier verifier;
@@ -46,6 +49,7 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
     @Autowired private MerchantApplication merchants;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private TransactionTemplate transactions;
+    @Autowired private TenantSettlementRequests settlements;
 
     @Test
     void recordsOnlyVerifiedApprovalAndRejectsReplayWithoutRepeatingAudit() {
@@ -66,9 +70,19 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
                 .containsEntry("provider_transaction_id", "fixture-approval").containsEntry("version", 1L);
         assertError(() -> confirm(payment), ErrorCode.INVALID_ORDER_STATE);
         assertThat(approvalAudits()).isOne();
-        assertThat(jdbc.queryForObject("select count(*) from settlements", Long.class)).isZero();
+        Awaitility.await().atMost(awaitTimeout()).untilAsserted(() -> {
+            assertThat(jdbc.queryForList("""
+                    select status from settlements where merchant_id = ? and order_id = ?
+                    """, String.class, payment.merchant(), payment.order())).containsExactly("REQUESTED");
+            assertThat(jdbc.queryForObject("select status from outbox_events where order_id = ?",
+                    String.class, payment.order())).isEqualTo("PUBLISHED");
+        });
+        settlements.request(payment.merchant(), payment.order());
+        settlements.request(payment.merchant() + 1, payment.order());
+        assertThat(jdbc.queryForObject("select count(*) from settlements", Long.class)).isOne();
         assertThat(jdbc.queryForObject("select count(*) from notification_events", Long.class)).isZero();
-        assertThat(jdbc.queryForObject("select count(*) from outbox_events", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events", Long.class)).isOne();
+        System.out.println("Approval replay: order=PAID, payment=APPROVED, settlement=REQUESTED, audit=1, outbox=1");
     }
 
     @Test
@@ -149,6 +163,25 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
             assertThat(approvalAudits()).isZero();
         } finally {
             jdbc.execute("alter table audit_logs drop constraint ck_test_block_approval");
+        }
+    }
+
+    @Test
+    void outboxWriteFailureRollsBackOrderPaymentAndAudit() {
+        var payment = prepare("A");
+        when(verifier.verify(any())).thenAnswer(invocation ->
+                Optional.of(new Evidence(invocation.getArgument(0), "fixture-outbox")));
+        jdbc.execute("""
+                alter table outbox_events add constraint ck_test_block_settlement
+                    check (event_type <> 'TENANT_SETTLEMENT_REQUESTED')
+                """);
+        try {
+            assertError(() -> confirm(payment), ErrorCode.PAYMENT_FAILED);
+            assertPending(payment);
+            assertThat(approvalAudits()).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from outbox_events", Long.class)).isZero();
+        } finally {
+            jdbc.execute("alter table outbox_events drop constraint ck_test_block_settlement");
         }
     }
 

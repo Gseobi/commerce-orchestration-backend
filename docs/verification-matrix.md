@@ -3,20 +3,26 @@
 이 문서는 README/docs의 구현 주장과 실제 코드/테스트 위치를 대조하기 위한 문서입니다.
 긴 Markdown table 대신 capability별 block으로 유지해 raw diff에서 검토하기 쉽게 정리합니다.
 
-구현 기준은 [Project Status](project-status.md), 최신 재실행 수치는
+구현 기준은 [Project Status](project-status.md), 승인 적용 단계의 과거 수치는
 [HB3c-4 검증 보고서](verification/tenant-payment-approval-test-report.md)를 참고합니다.
+
+### Tenant Settlement Request and Relay Recovery
+
+- Implementation: V11/V12, `TenantSettlementRelay`, `TenantSettlementDeliveryStore`, `TenantSettlementListener`.
+- Tests: `TenantPaymentApprovalIntegrationTest`와 `TenantSettlementLeaseIntegrationTest`. 승인·outbox 롤백, Kafka 처리, 정산 행 멱등성, lease 만료 및 fencing, 재시도와 dead-letter를 다룹니다.
+- Reproduce: [제품화 P0 데모](flows/tenant-settlement-request.md). 테스트 결과는 해당 커밋의 CI 또는 실행 XML을 기준으로 확인합니다.
 
 ### HB3c-4 tenant approval application
 
 - Tests: `TenantPaymentApprovalIntegrationTest`, `TenantPaymentPreparationIntegrationTest`.
 - Boundary: verifier unavailable fail-closed, owner/payment/amount/currency match, transactional CAS and audit rollback.
-- Approval evidence comes from test-only verifier. No live PG, HTTP, or downstream execution.
+- Approval evidence comes from a test-only verifier. See the tenant settlement entry above for downstream coverage.
 
 ### HB3c-3 tenant downstream status
 
 - Tests: `TenantDownstreamStatusQueryTest`, `TenantDownstreamStatusIntegrationTest`.
 - Boundary: parent owner checked first, scoped latest status only, legacy isolation in both directions, READY with no downstream writes.
-- No tenant settlement execution, notification delivery or HTTP.
+- Read-slice tests cover status lookup. See the tenant settlement entry above for downstream writes.
 
 ### HB3c-2 tenant preparation trace
 
@@ -383,7 +389,7 @@ disabled/oidc mode는 이 legacy 경로를 차단합니다.
 - Notes: 현재 outbox 상태 전이는 publisher adapter send 결과 기준입니다.
 - Notes: consumer ack 기반 payment/order/outbox 상태 전이는 구현하지 않았습니다.
 
-### Stale PROCESSING automatic recovery
+### Legacy outbox and notification stale PROCESSING automatic recovery
 
 - Status: Not Implemented
 - Implementation: 없음

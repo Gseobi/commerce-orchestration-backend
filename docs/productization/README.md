@@ -49,7 +49,7 @@
 - 사업자별 영업 시간과 복구 정책
 - 배송, 택배사 접수, 송장, 배송 추적
 - 실제 IdP production 연결, membership 관리 API (자체 비밀번호 저장소는 선택하지 않음)
-- dashboard/alert rule과 장기 `PROCESSING` 자동 복구
+- dashboard/alert rule과 legacy·알림의 장기 `PROCESSING` 자동 복구
 
 ## 4. Target Module Map
 
@@ -245,7 +245,8 @@ HB3a [내부 주문 조회](tenant-order-read-boundary.md)와 HB3b [내부 생�
 [HB3c-1 내부 결제 준비](tenant-payment-preparation.md)와 [HB3c-2 성공 감사·단계 기록](tenant-payment-preparation-trace.md)을 구현했습니다.
 [HB3c-3 내부 정산·알림 상태 조회](tenant-downstream-status.md)도 구현했습니다.
 [HB3c-4 승인 결과 적용](tenant-payment-approval.md)은 내부 경계만 구현했습니다.
-실제 provider 검증 및 하위 쓰기/event/worker/recovery/HTTP는 미완료입니다.
+[가맹점 정산 요청](../flows/tenant-settlement-request.md)은 승인 트랜잭션에서 outbox를 적재하고 Kafka를 통해 내부 정산 요청을 생성합니다. V12 relay는 만료된 lease를 회수합니다.
+실제 provider 검증, 가맹점 결제 HTTP, 알림 쓰기, 지급·대사와 가맹점 DLQ 수동 복구는 후속 범위입니다.
 SaaS 주문 생성 API는 아직 공개하지 않습니다.
 [제품 완성도 점검](product-readiness-review.md)에 모듈별 남은 설계, 트레이드오프와 release blocker를 정리합니다.
 catalog/inventory/payment/shipping은 P0의 tenant foundation이 완료된 이후 시작합니다.

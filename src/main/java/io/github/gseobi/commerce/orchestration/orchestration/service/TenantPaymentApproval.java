@@ -5,6 +5,8 @@ import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
 import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderPaymentTransition;
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderQuery;
+import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
+import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementOutbox;
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalRecords;
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier;
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier.Candidate;
@@ -26,6 +28,7 @@ class TenantPaymentApproval {
     private final TenantPaymentApprovalRecords payments;
     private final ObjectProvider<TenantPaymentApprovalVerifier> verifiers;
     private final TenantOrderAuditRecorder audit;
+    private final TenantSettlementOutbox outbox;
     private final TransactionTemplate transactions;
 
     @Transactional(propagation = Propagation.NEVER)
@@ -54,6 +57,7 @@ class TenantPaymentApproval {
                 payments.approveReady(candidate.merchantId(), candidate.orderId(), candidate.paymentId(),
                         candidate.amount(), evidence.providerTransactionId());
                 audit.recordPaymentApproved(candidate.merchantId(), candidate.orderId());
+                outbox.append(new TenantSettlementEvent(candidate.merchantId(), candidate.orderId()));
             });
         } catch (DataIntegrityViolationException exception) {
             // Do not expose database details containing the provider transaction identifier.

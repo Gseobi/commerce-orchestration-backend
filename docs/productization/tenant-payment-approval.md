@@ -1,6 +1,7 @@
 # HB3c-4 Tenant Payment Approval / 검증 결과 적용
 
-- 기준: `8bdebb3` (HB3c-3)
+- 기준: `8bdebb3` (HB3c-3), HB3c-4 delivery 당시 설계
+- 후속 정산 구현: [가맹점 정산 요청과 relay 복구](../flows/tenant-settlement-request.md)
 - 범위: 검증 결과를 주문/결제/감사에 원자적으로 반영하는 내부 경계.
   실제 PG 검증 어댑터와 호출자는 제공하지 않습니다.
 
