@@ -80,7 +80,13 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
         settlements.request(payment.merchant(), payment.order());
         settlements.request(payment.merchant() + 1, payment.order());
         assertThat(jdbc.queryForObject("select count(*) from settlements", Long.class)).isOne();
-        assertThat(jdbc.queryForObject("select count(*) from notification_events", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from notification_events", Long.class)).isOne();
+        assertThat(jdbc.queryForObject("""
+                select n.status from notification_events n join settlements s
+                  on s.id = n.source_settlement_id and s.merchant_id = n.merchant_id and s.order_id = n.order_id
+                where n.ownership_mode = 'TENANT' and n.merchant_id = ? and n.order_id = ?
+                  and n.event_type = 'SETTLEMENT_REQUESTED' and n.template_key = 'tenant.settlement-requested.v1'
+                """, String.class, payment.merchant(), payment.order())).isEqualTo("READY");
         assertThat(jdbc.queryForObject("select count(*) from outbox_events", Long.class)).isOne();
         System.out.println("Approval replay: order=PAID, payment=APPROVED, settlement=REQUESTED, audit=1, outbox=1");
     }
