@@ -1,11 +1,19 @@
 package io.github.gseobi.commerce.orchestration.outbox.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.github.gseobi.commerce.orchestration.admin.api.TenantSettlementRecoveryApplication;
+import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
+import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
 
 import io.github.gseobi.commerce.orchestration.integration.TestcontainersIntegrationSupport;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantApplication;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantRegistrationCommand;
 import io.github.gseobi.commerce.orchestration.merchant.api.StoreRegistrationCommand;
+import io.github.gseobi.commerce.orchestration.merchant.entity.MerchantMembership;
+import io.github.gseobi.commerce.orchestration.merchant.entity.MembershipRole;
+import io.github.gseobi.commerce.orchestration.merchant.repository.MerchantMembershipRepository;
 import io.github.gseobi.commerce.orchestration.order.api.CreateTenantOrderCommand;
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderCommands;
 import io.github.gseobi.commerce.orchestration.outbox.api.OutboxPublishResult;
@@ -14,6 +22,7 @@ import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementOutbox
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementRecovery;
 import io.github.gseobi.commerce.orchestration.settlement.api.TenantSettlementRequests;
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -23,6 +32,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -35,6 +45,8 @@ class TenantSettlementLeaseIntegrationTest extends TestcontainersIntegrationSupp
     @Autowired private TenantSettlementDeliveryStore store;
     @Autowired private TenantSettlementOutbox outbox;
     @Autowired private TenantSettlementRecovery recovery;
+    @Autowired private TenantSettlementRecoveryApplication operatorRecovery;
+    @Autowired private MerchantMembershipRepository memberships;
     @Autowired private TenantSettlementRequests settlements;
     @Autowired private MerchantApplication merchants;
     @Autowired private TenantOrderCommands orders;
@@ -123,6 +135,75 @@ class TenantSettlementLeaseIntegrationTest extends TestcontainersIntegrationSupp
         assertThat(store.finish(finalAttempt, OutboxPublishResult.success(), false, 0)).isTrue();
         assertThat(jdbc.queryForObject("select count(*) from settlements where source_outbox_id = ?",
                 Long.class, finalAttempt.id())).isOne();
+    }
+
+    @Test
+    void operatorRequeueRequiresWriteAndAuditsExactlyOnce() throws Exception {
+        var event = prepareRequest();
+        var delivery = store.claim().orElseThrow();
+        assertThat(store.finish(delivery, OutboxPublishResult.failure("Timeout", "simulated"), true, 0)).isTrue();
+        memberships.saveAndFlush(new MerchantMembership(event.merchantId(), "viewer", MembershipRole.VIEWER));
+        var operator = memberships.saveAndFlush(
+                new MerchantMembership(event.merchantId(), "operator", MembershipRole.OPERATOR));
+        long otherMerchant = merchants.registerMerchant(new MerchantRegistrationCommand("OTHER", "Other", "UTC")).id();
+        memberships.saveAndFlush(new MerchantMembership(otherMerchant, "operator", MembershipRole.OPERATOR));
+
+        assertThatThrownBy(() -> operatorRecovery.requeue(event.merchantId(), "viewer",
+                delivery.id(), delivery.version())).isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.FORBIDDEN);
+        assertThat(operatorRecovery.requeue(otherMerchant, "operator", delivery.id(), delivery.version())).isFalse();
+        assertThat(store.claim()).isEmpty();
+        assertThat(requeueAudits(event)).isEmpty();
+
+        var start = new CompletableFuture<Void>();
+        var first = start.thenApplyAsync(ignored -> operatorRecovery.requeue(
+                event.merchantId(), "operator", delivery.id(), delivery.version()));
+        var second = start.thenApplyAsync(ignored -> operatorRecovery.requeue(
+                event.merchantId(), "operator", delivery.id(), delivery.version()));
+        start.complete(null);
+        assertThat(Stream.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                .containsExactlyInAnyOrder(true, false);
+        assertThat(requeueAudits(event)).containsExactly("outboxId=%d deadLetterVersion=%d actorId=operator"
+                .formatted(delivery.id(), delivery.version()));
+
+        var next = store.claim().orElseThrow();
+        assertThat(store.finish(next, OutboxPublishResult.failure("Timeout", "simulated"), true, 0)).isTrue();
+        operator.revoke();
+        memberships.saveAndFlush(operator);
+        assertThatThrownBy(() -> operatorRecovery.requeue(event.merchantId(), "operator",
+                next.id(), next.version())).isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.FORBIDDEN);
+        assertThat(store.claim()).isEmpty();
+    }
+
+    @Test
+    void auditWriteFailureRollsBackTheRequeue() {
+        var event = prepareRequest();
+        var delivery = store.claim().orElseThrow();
+        assertThat(store.finish(delivery, OutboxPublishResult.failure("Timeout", "simulated"), true, 0)).isTrue();
+        memberships.saveAndFlush(new MerchantMembership(event.merchantId(), "operator", MembershipRole.OPERATOR));
+
+        jdbc.execute("""
+                alter table audit_logs add constraint test_reject_settlement_requeue
+                check (action <> 'TENANT_SETTLEMENT_REQUEUED')
+                """);
+        try {
+            assertThatThrownBy(() -> operatorRecovery.requeue(event.merchantId(), "operator",
+                    delivery.id(), delivery.version())).isInstanceOf(DataIntegrityViolationException.class);
+            assertThat(store.claim()).isEmpty();
+            assertThat(requeueAudits(event)).isEmpty();
+        } finally {
+            jdbc.execute("alter table audit_logs drop constraint test_reject_settlement_requeue");
+        }
+        assertThat(operatorRecovery.requeue(event.merchantId(), "operator", delivery.id(), delivery.version())).isTrue();
+    }
+
+    private List<String> requeueAudits(TenantSettlementEvent event) {
+        return jdbc.queryForList("""
+                select detail from audit_logs
+                where ownership_mode = 'TENANT' and merchant_id = ? and order_id = ?
+                  and action = 'TENANT_SETTLEMENT_REQUEUED'
+                """, String.class, event.merchantId(), event.orderId());
     }
 
     private TenantSettlementEvent prepareRequest() {

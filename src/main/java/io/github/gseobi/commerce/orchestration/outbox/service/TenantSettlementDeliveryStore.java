@@ -5,6 +5,7 @@ import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementRecovery;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.OptionalLong;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -68,7 +69,13 @@ class TenantSettlementDeliveryStore implements TenantSettlementRecovery {
     @Override
     @Transactional
     public boolean requeue(long merchantId, long outboxId, long expectedVersion) {
-        return jdbc.update("""
+        return requeueAndGetOrderId(merchantId, outboxId, expectedVersion).isPresent();
+    }
+
+    @Override
+    @Transactional
+    public OptionalLong requeueAndGetOrderId(long merchantId, long outboxId, long expectedVersion) {
+        return jdbc.query("""
                 update outbox_events
                 set status = 'READY', version = version + 1, retry_count = 0,
                     next_attempt_at = current_timestamp, updated_at = current_timestamp,
@@ -76,7 +83,9 @@ class TenantSettlementDeliveryStore implements TenantSettlementRecovery {
                 where id = ? and merchant_id = ? and ownership_mode = 'TENANT'
                   and topic = ? and event_type = 'TENANT_SETTLEMENT_REQUESTED'
                   and status = 'DEAD_LETTER' and version = ?
-                """, outboxId, merchantId, TenantSettlementEvent.TOPIC, expectedVersion) == 1;
+                returning order_id
+                """, (rs, row) -> rs.getLong("order_id"), outboxId, merchantId,
+                TenantSettlementEvent.TOPIC, expectedVersion).stream().mapToLong(Long::longValue).findFirst();
     }
 
     record Delivery(long id, long orderId, String payload, int retryCount, long version) {

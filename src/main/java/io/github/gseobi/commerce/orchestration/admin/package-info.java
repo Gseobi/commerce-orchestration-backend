@@ -3,6 +3,7 @@
                 "common::api",
                 "common::metrics",
                 "audit::api",
+                "merchant::api",
                 "order::api",
                 "notification::api",
                 "outbox::api"

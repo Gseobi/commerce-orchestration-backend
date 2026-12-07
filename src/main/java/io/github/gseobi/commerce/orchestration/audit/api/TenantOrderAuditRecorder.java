@@ -6,4 +6,6 @@ public interface TenantOrderAuditRecorder {
     void recordPaymentPrepared(long merchantId, long orderId);
 
     void recordPaymentApproved(long merchantId, long orderId);
+
+    void recordSettlementRequeued(long merchantId, long orderId, long outboxId, long deadLetterVersion, String actorId);
 }
