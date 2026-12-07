@@ -2,7 +2,8 @@
         allowedDependencies = {
                 "common",
                 "config",
-                "outbox::api"
+                "outbox::api",
+                "settlement::api"
         }
 )
 package io.github.gseobi.commerce.orchestration.infrastructure;
