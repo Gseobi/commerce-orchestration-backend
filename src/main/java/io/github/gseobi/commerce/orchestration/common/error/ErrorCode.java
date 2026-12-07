@@ -8,6 +8,8 @@ public enum ErrorCode {
     STORE_NOT_FOUND(HttpStatus.NOT_FOUND, "STORE_NOT_FOUND", "스토어를 찾을 수 없습니다."),
     DUPLICATE_MERCHANT_CODE(HttpStatus.CONFLICT, "DUPLICATE_MERCHANT_CODE", "이미 사용 중인 사업자 코드입니다."),
     DUPLICATE_STORE_CODE(HttpStatus.CONFLICT, "DUPLICATE_STORE_CODE", "이미 사용 중인 스토어 코드입니다."),
+    ORDER_CREATION_REQUEST_CONFLICT(HttpStatus.CONFLICT, "ORDER_CREATION_REQUEST_CONFLICT",
+            "다른 주문 정보로 사용된 생성 요청 ID입니다."),
     ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "주문을 찾을 수 없습니다."),
     INVALID_ORDER_STATE(HttpStatus.BAD_REQUEST, "INVALID_ORDER_STATE", "현재 주문 상태에서는 요청을 처리할 수 없습니다."),
     PAYMENT_FAILED(HttpStatus.BAD_REQUEST, "PAYMENT_FAILED", "결제 처리에 실패했습니다."),

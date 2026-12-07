@@ -14,6 +14,8 @@ import io.github.gseobi.commerce.orchestration.order.repository.OrderRepository;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -56,6 +58,59 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
                 .containsEntry("store_timezone", "Asia/Seoul")
                 .containsEntry("store_recovery_policy", "MANUAL_REVIEW");
         assertThat(jdbc.queryForObject("select count(*) from outbox_events", Long.class)).isZero();
+    }
+
+    @Test
+    void replaysCurrentStateWithoutRevalidatingStoreAndRejectsDifferentInput() {
+        long merchant = merchant("A"), store = store(merchant);
+        UUID key = UUID.randomUUID();
+        var original = commands.createIdempotently(merchant, key, command(store));
+        commands.cancelCreated(merchant, original.orderId());
+        jdbc.update("update stores set status = 'INACTIVE' where id = ?", store);
+
+        var replay = commands.createIdempotently(merchant, key, command(store));
+        assertThat(replay.orderId()).isEqualTo(original.orderId());
+        assertThat(replay.status()).isEqualTo("CANCELLED");
+        var changed = new CreateTenantOrderCommand(store, command(store).customerId(), BigDecimal.TEN, "KRW");
+        assertError(() -> commands.createIdempotently(merchant, key, changed),
+                ErrorCode.ORDER_CREATION_REQUEST_CONFLICT);
+        assertThat(jdbc.queryForObject("select count(*) from orders", Long.class)).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events", Long.class)).isZero();
+        assertThatThrownBy(() -> jdbc.update("update orders set total_amount = 20 where id = ?", original.orderId()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void concurrentReplaysInsertOneOrderAndDifferentMerchantCanReuseKey() throws Exception {
+        long merchant = merchant("A"), store = store(merchant);
+        UUID key = UUID.randomUUID();
+        var start = new CompletableFuture<Void>();
+        var first = start.thenApplyAsync(ignored -> commands.createIdempotently(merchant, key, command(store)));
+        var second = start.thenApplyAsync(ignored -> commands.createIdempotently(merchant, key, command(store)));
+        start.complete(null);
+
+        var winner = first.get(10, TimeUnit.SECONDS);
+        assertThat(second.get(10, TimeUnit.SECONDS).orderId()).isEqualTo(winner.orderId());
+
+        long otherMerchant = merchant("B");
+        var other = commands.createIdempotently(otherMerchant, key, command(store(otherMerchant)));
+        assertThat(other.orderId()).isNotEqualTo(winner.orderId());
+        assertThat(other.merchantId()).isEqualTo(otherMerchant);
+        assertThat(jdbc.queryForObject("select count(*) from orders", Long.class)).isEqualTo(2L);
+    }
+
+    @Test
+    void rolledBackCreationDoesNotConsumeRequestId() {
+        long merchant = merchant("A"), store = store(merchant);
+        UUID key = UUID.randomUUID();
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            commands.createIdempotently(merchant, key, command(store));
+            tx.setRollbackOnly();
+        });
+
+        assertThat(jdbc.queryForObject("select count(*) from orders", Long.class)).isZero();
+        var changed = new CreateTenantOrderCommand(store, command(store).customerId(), BigDecimal.TEN, "KRW");
+        assertThat(commands.createIdempotently(merchant, key, changed).totalAmount()).isEqualByComparingTo("10.00");
     }
 
     @Test
@@ -168,9 +223,13 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
             Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).load().migrate();
 
             assertThat(isolated.queryForList("""
-                    select (to_jsonb(o) - 'store_id' - 'store_timezone' - 'store_recovery_policy')::text
+                    select (to_jsonb(o) - 'store_id' - 'store_timezone' - 'store_recovery_policy'
+                        - 'creation_request_id')::text
                     from orders o order by id
                     """, String.class)).isEqualTo(before);
+            assertThat(isolated.queryForObject("""
+                    select count(*) from orders where creation_request_id is not null
+                    """, Long.class)).isZero();
             assertThat(isolated.queryForObject("select store_id from orders where id = ?", Long.class, historical))
                     .isNull();
             assertThatThrownBy(() -> insertWithoutSnapshot(isolated, "TENANT", owner))
