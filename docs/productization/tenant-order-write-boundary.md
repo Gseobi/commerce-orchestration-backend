@@ -1,7 +1,7 @@
 # HB3b Tenant Order Commands / 내부 주문 생성·취소
 
 - 기준: `fda2d99` (HB3a), 2026-11-08
-- 범위: Java 내부 계약과 V10. HTTP, OpenAPI, PG, 이벤트 발행 및 하위 거래 모듈은 변경하지 않습니다.
+- 최초 범위: Java 내부 계약과 V10. 현재 OIDC HTTP 계약은 아래 생성·취소 절을 참고합니다.
 
 ## Contract
 
@@ -16,7 +16,7 @@
   소유 주문이 이미 `CANCELLED`면 추가 변경 없이 반환합니다. 다른 상태는 `INVALID_ORDER_STATE`,
   foreign/legacy/missing은 `ORDER_NOT_FOUND`. 결제 시작 이후의 취소/환불은 처리하지 않습니다.
 - 반환값은 HB3a의 고객정보 없는 `TenantOrderView`입니다. 내부 caller는 신뢰된 identity와 WRITE 권한을 먼저 검증해야 합니다.
-  포트 자체는 membership 검사나 동시 revoke 보장을 하지 않으며, 현재 HTTP/legacy orchestration/worker 호출자는 없습니다.
+  포트 자체는 membership 검사나 동시 revoke 보장을 하지 않습니다. OIDC 요청의 권한은 HTTP 진입점에서 확인합니다.
 
 ## Migration And Review
 
@@ -75,3 +75,23 @@ Idempotency-Key: 4a255ba5-8641-47c8-b37e-d2111c1a8ab3
 같은 키로 입력이 바뀌면 `409 ORDER_CREATION_REQUEST_CONFLICT`입니다.
 입력 오류는 `400`, 토큰 오류는 `401`, 권한 부족은 `403`, 신규 생성에서 사용할 수 없는
 스토어는 `404 STORE_NOT_FOUND`입니다. 주문 생성의 범위는 주문 헤더 기록까지입니다.
+
+
+## OIDC 결제 전 주문 취소
+
+`POST /api/merchants/{merchantId}/orders/{orderId}/cancel`은 검증된 OIDC access token과
+활성 가맹점의 WRITE membership을 요구합니다. 인증된 actor와 경로의 가맹점·주문
+ID로 범위를 결정합니다. 요청 본문과 멱등 키는 필요 없습니다.
+
+| 조건 | 응답 |
+|---|---|
+| 스토어 스냅샷이 있는 CREATED 주문 | 200, 상태가 CANCELLED인 주문 헤더 |
+| 자기 가맹점의 이미 취소된 주문 | 200, 기존 CANCELLED 주문 헤더. 추가 갱신 없음 |
+| 입력 ID 오류 | 400 BAD_REQUEST |
+| 결제 대기 등 취소 불가 상태 | 400 INVALID_ORDER_STATE |
+| 인증 누락·오류, WRITE 권한 부족·회수 | 각각 401 UNAUTHORIZED, 403 FORBIDDEN |
+| 승인된 가맹점 범위에 없는 주문, 타 가맹점 주문 또는 LEGACY 주문 | 동일한 404 ORDER_NOT_FOUND |
+
+결제 선점과 취소는 동일 주문의 CREATED 상태를 조건으로 갱신합니다. 먼저 성공한
+갱신이 상태를 결정합니다. 이 요청은 PG를 호출하거나 환불, 정산, Outbox 발행을
+수행하지 않습니다. [OpenAPI](../openapi/openapi.yaml)를 참고합니다.

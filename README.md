@@ -14,11 +14,11 @@ Spring Boot 기반 commerce orchestration backend입니다.
 
 | 영역 | 제공 범위 |
 |---|---|
-| 가맹점 API | OIDC로 스토어·주문 헤더·정산 DLQ를 조회하고 주문을 생성하거나 정산 DLQ를 재등록합니다. 조회는 READ, 생성과 재등록은 WRITE membership을 확인합니다. |
+| 가맹점 API | OIDC로 스토어·주문 헤더·정산 DLQ를 조회하고 주문을 생성·결제 전 취소하거나 정산 DLQ를 재등록합니다. 조회는 READ, 변경은 WRITE membership을 확인합니다. |
 | 정산·알림 | 승인 후 내부 정산 요청과 알림 intent를 만들고, 재전달의 중복을 방지합니다. 알림은 수신처 UUID를 고정하고 전달 직전에 활성 상태를 다시 확인합니다. 발송 경계는 테스트용 어댑터로 검증했습니다. |
 | 가맹점 운영 | 내부 초기 운영자 등록·회수와 변경 감사를 지원합니다. 수신처와 제공자 credential은 가맹점 범위의 참조로 관리합니다. |
 
-실제 PG 실행, 실제 알림 채널·비밀 저장소 연결, 가맹점 주문 취소 HTTP와 회원 초대는 후속 범위입니다.
+실제 PG 실행, 실제 알림 채널·비밀 저장소 연결, 결제 후 취소·환불과 회원 초대는 후속 범위입니다.
 [구현 기준선](docs/project-status.md) · [API 명세](docs/openapi/openapi.yaml) · [후속 작업](docs/productization/saas-progress.md)
 
 ## 제품화 P0 실습 · 가맹점 결제 승인 → 정산 요청
@@ -484,8 +484,9 @@ SPRING_PROFILES_ACTIVE=local APP_SECURITY_MODE=demo ./gradlew bootRun
 `APP_SECURITY_MODE=oidc`는 `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_JWK_SET_URI`를 모두 요구합니다.
 설정된 HTTPS JWKS의 RS256 서명, issuer/audience/시간/subject 및 `typ=at+jwt` access token을 검증합니다.
 demo token 발급 bean은 생성하지 않으며 token role을 전역 ADMIN 권한으로 매핑하지 않습니다.
-OIDC는 스토어·주문 상세·정산 DLQ 조회에 active READ membership을, 주문 생성·정산 DLQ 재등록에 WRITE membership을 확인합니다.
+OIDC는 스토어·주문 상세·정산 DLQ 조회에 active READ membership을, 주문 생성·결제 전 취소·정산 DLQ 재등록에 WRITE membership을 확인합니다.
 주문 상세는 `GET /api/merchants/{merchantId}/orders/{orderId}`에서 해당 가맹점의 주문 헤더를 반환합니다. 주문 생성은 `POST /api/merchants/{merchantId}/orders`와 UUID `Idempotency-Key`로 요청합니다. [주문 생성 요청 예시](docs/productization/tenant-order-write-boundary.md#oidc-주문-생성)를 참고하세요.
+결제 전 주문 취소는 `POST /api/merchants/{merchantId}/orders/{orderId}/cancel`에서 처리합니다.
 기존 주문/business/admin API는 계속 차단합니다. demo ADMIN도 merchant slice에 접근할 수 없습니다.
 구현 경계는 [Merchant HTTP Access](docs/productization/merchant-tenant-http-access.md)와 [Tenant Order Read](docs/productization/tenant-order-read-boundary.md)를 참고합니다.
 실제 IdP 연결, 전체 거래 tenant ownership, refresh token/계정 관리 완료를 의미하지 않습니다.
