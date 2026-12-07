@@ -43,6 +43,8 @@ class SecurityModeTest {
             assertThat(mvc.perform(get("/api/merchants/1/stores/1")).andReturn().getResponse().getStatus()).isEqualTo(401);
             mvc.perform(get("/api/merchants/1/orders/1")).andExpect(status().isUnauthorized());
             mvc.perform(post("/api/merchants/1/orders/1/cancel")).andExpect(status().isUnauthorized());
+            mvc.perform(get("/api/merchants/1/settlement-notifications/manual-review"))
+                    .andExpect(status().isUnauthorized());
             mvc.perform(post("/api/merchants/1/orders")).andExpect(status().isUnauthorized());
         });
     }
@@ -95,6 +97,9 @@ class SecurityModeTest {
                     mvc.perform(get("/api/merchants/1/orders/1").header("Authorization", "Bearer " + token))
                             .andExpect(status().isForbidden());
                     mvc.perform(post("/api/merchants/1/orders/1/cancel").header("Authorization", "Bearer " + token))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(get("/api/merchants/1/settlement-notifications/manual-review")
+                                    .header("Authorization", "Bearer " + token))
                             .andExpect(status().isForbidden());
                     assertThat(context).doesNotHaveBean(MerchantStoreController.class)
                             .doesNotHaveBean(MerchantOrderController.class)

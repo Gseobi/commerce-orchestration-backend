@@ -546,6 +546,72 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
                 """.formatted(storeId, amount);
     }
 
+    @Test
+    void notificationManualReviewHttpUsesReadMembershipAndReturnsOnlySafeScopedRows() throws Exception {
+        StoreView first = store("FIRST");
+        StoreView other = store("SECOND");
+        var viewer = member(first, "actor-1", MembershipRole.VIEWER);
+        long orderId = tenantOrder(first);
+        long notificationId = notificationIntent(first, orderId, "MANUAL_INTERVENTION_REQUIRED", "hidden error detail");
+        notificationIntent(first, orderId, "RETRY_SCHEDULED", "DELIVERY_REJECTED");
+        notificationIntent(other, tenantOrder(other), "MANUAL_INTERVENTION_REQUIRED", "DELIVERY_LEASE_EXPIRED");
+        String prefix = "/api/merchants/";
+        String suffix = "/settlement-notifications/manual-review";
+        String target = prefix + first.merchantId() + suffix;
+        String token = "Bearer " + FIXTURE.token();
+
+        mvc.perform(get(target)).andExpect(status().isUnauthorized());
+        mvc.perform(get(target).header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(jsonPath("$.data.entries.length()").value(1))
+                .andExpect(jsonPath("$.data.entries[0].notificationId").value(notificationId))
+                .andExpect(jsonPath("$.data.entries[0].orderId").value(orderId))
+                .andExpect(jsonPath("$.data.entries[0].failureCode").value("DELIVERY_UNCLASSIFIED"))
+                .andExpect(jsonPath("$.data.entries[0].createdAt").exists())
+                .andExpect(jsonPath("$.data.entries[0].lastAttemptAt").exists())
+                .andExpect(jsonPath("$.data.entries[0].updatedAt").exists())
+                .andExpect(jsonPath("$.data.entries[0].payload").doesNotExist())
+                .andExpect(jsonPath("$.data.entries[0].failureReason").doesNotExist())
+                .andExpect(jsonPath("$.data.entries[0].recipientRef").doesNotExist())
+                .andExpect(jsonPath("$.data.nextAfterNotificationId").isEmpty());
+        mvc.perform(get(target).header("Authorization", token)
+                        .param("afterNotificationId", Long.toString(notificationId)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.entries.length()").value(0));
+        mvc.perform(get(prefix + other.merchantId() + suffix).header("Authorization", token)
+                        .param("merchantId", first.merchantId().toString()))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(target).header("Authorization", token)).andExpect(status().isForbidden());
+        mvc.perform(get(target + "/extra").header("Authorization", token)).andExpect(status().isForbidden());
+        for (String cursor : java.util.List.of("-1", "invalid", "9223372036854775808")) {
+            mvc.perform(get(target).header("Authorization", token).param("afterNotificationId", cursor))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+                    .andExpect(jsonPath("$.message").value("잘못된 요청입니다."));
+        }
+        viewer.revoke();
+        memberships.saveAndFlush(viewer);
+        mvc.perform(get(target).header("Authorization", token)).andExpect(status().isForbidden());
+        assertThat(jdbc.queryForObject("select status from notification_events where id = ?", String.class, notificationId))
+                .isEqualTo("MANUAL_INTERVENTION_REQUIRED");
+    }
+
+    private long notificationIntent(StoreView store, long orderId, String status, String failureCode) {
+        return java.util.Objects.requireNonNull(jdbc.queryForObject("""
+                with source as (
+                    insert into settlements (merchant_id, order_id, ownership_mode, status, created_at, updated_at)
+                    values (?, ?, 'TENANT', 'REQUESTED', current_timestamp, current_timestamp)
+                    returning id, merchant_id, order_id
+                )
+                insert into notification_events (merchant_id, order_id, source_settlement_id, ownership_mode,
+                    event_type, template_key, status, failure_code, payload, failure_reason,
+                    created_at, last_attempt_at, updated_at)
+                select merchant_id, order_id, id, 'TENANT', 'SETTLEMENT_REQUESTED', 'tenant.settlement-requested.v1',
+                    ?, ?, 'fixture payload', 'fixture reason', current_timestamp, current_timestamp, current_timestamp
+                from source
+                returning id
+                """, Long.class, store.merchantId(), orderId, status, failureCode));
+    }
+
     private long tenantOrder(StoreView store) {
         return orders.create(store.merchantId(), new CreateTenantOrderCommand(
                 store.id(), "fixture", BigDecimal.TEN, "KRW")).orderId();
