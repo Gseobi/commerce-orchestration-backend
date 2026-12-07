@@ -467,6 +467,79 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
         assertThat(jdbc.queryForObject("select count(*) from orders", Long.class)).isZero();
     }
 
+    @Test
+    void merchantOrderCancellationRequiresWriteAndReplaysWithoutSideEffects() throws Exception {
+        StoreView store = store("FIRST");
+        var operator = member(store, "actor-1", MembershipRole.OPERATOR);
+        member(store, "actor-2", MembershipRole.VIEWER);
+        long orderId = tenantOrder(store);
+        String target = orderPath(store, orderId) + "/cancel";
+        String token = "Bearer " + FIXTURE.token();
+        String viewer = "Bearer " + FIXTURE.token(FIXTURE.claims().subject("actor-2").build(), FIXTURE.key, "at+jwt");
+
+        mvc.perform(post(target)).andExpect(status().isUnauthorized());
+        mvc.perform(post(target).header("Authorization", viewer))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mvc.perform(get(target).header("Authorization", token)).andExpect(status().isForbidden());
+        mvc.perform(post(target + "/extra").header("Authorization", token)).andExpect(status().isForbidden());
+        assertThat(jdbc.queryForObject("select status from orders where id = ?", String.class, orderId))
+                .isEqualTo("CREATED");
+
+        mvc.perform(post(target).header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.orderId").value(orderId))
+                .andExpect(jsonPath("$.data.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.data.customerId").doesNotExist());
+        String updatedAt = jdbc.queryForObject("select cast(updated_at as varchar) from orders where id = ?",
+                String.class, orderId);
+        mvc.perform(post(target).header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("CANCELLED"));
+        assertThat(jdbc.queryForObject("select cast(updated_at as varchar) from orders where id = ?",
+                String.class, orderId)).isEqualTo(updatedAt);
+        assertThat(jdbc.queryForObject("select count(*) from payments", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events", Long.class)).isZero();
+
+        operator.revoke();
+        memberships.saveAndFlush(operator);
+        mvc.perform(post(target).header("Authorization", token))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    void merchantOrderCancellationHidesForeignAndLegacyOrdersAndRejectsPaymentInProgress() throws Exception {
+        StoreView first = store("FIRST");
+        StoreView other = store("SECOND");
+        member(first, "actor-1", MembershipRole.OPERATOR);
+        long current = tenantOrder(first);
+        long foreign = tenantOrder(other);
+        long legacy = java.util.Objects.requireNonNull(jdbc.queryForObject("""
+                insert into orders (customer_id, total_amount, currency, status, created_at, updated_at)
+                values ('legacy-fixture', 10, 'KRW', 'CREATED', current_timestamp, current_timestamp)
+                returning id
+                """, Long.class));
+        jdbc.update("update orders set status = 'PAYMENT_PENDING' where id = ?", current);
+        String token = "Bearer " + FIXTURE.token();
+
+        mvc.perform(post(orderPath(other, foreign) + "/cancel").header("Authorization", token)
+                        .header("X-Merchant-Id", first.merchantId())
+                        .param("merchantId", first.merchantId().toString()))
+                .andExpect(status().isForbidden());
+        for (long id : new long[] {foreign, legacy, Long.MAX_VALUE}) {
+            mvc.perform(post(orderPath(first, id) + "/cancel").header("Authorization", token))
+                    .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"));
+        }
+        mvc.perform(post(orderPath(first, current) + "/cancel").header("Authorization", token))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_ORDER_STATE"));
+        for (String id : java.util.List.of("0", "-1", "invalid-order", "9223372036854775808")) {
+            mvc.perform(post("/api/merchants/" + first.merchantId() + "/orders/" + id + "/cancel")
+                            .header("Authorization", token))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+                    .andExpect(jsonPath("$.message").value("잘못된 요청입니다."));
+        }
+        assertThat(jdbc.queryForList("select status from orders order by id", String.class))
+                .containsExactly("PAYMENT_PENDING", "CREATED", "CREATED");
+    }
+
     private String orderBody(long storeId, String amount) {
         return """
                 {"storeId":%d,"customerId":"fixture","totalAmount":%s,"currency":"KRW"}

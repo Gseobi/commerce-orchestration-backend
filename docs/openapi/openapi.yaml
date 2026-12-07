@@ -9,7 +9,7 @@ info:
     Auth, Orders, and Admin Recovery paths are the implemented demo-mode APIs.
     They require APP_SECURITY_MODE=demo with a local/test profile. Default disabled
     mode denies business access. OIDC mode exposes merchant-scoped store, order detail, and settlement dead-letter reads
-    with READ membership and merchant order creation and settlement dead-letter requeue with WRITE membership.
+    with READ membership and merchant order creation, pre-payment cancellation, and settlement dead-letter requeue with WRITE membership.
     Legacy Orders/Admin/Auth paths stay denied. No production IdP connection is claimed.
 
     This document describes only currently implemented endpoints. Future scope
@@ -32,7 +32,7 @@ tags:
   - name: Merchant Stores
     description: OIDC-only merchant-scoped read access with database membership authorization.
   - name: Merchant Orders
-    description: OIDC-only merchant-scoped order detail read.
+    description: OIDC-only merchant-scoped order detail, creation, and pre-payment cancellation.
   - name: Merchant Settlement Recovery
     description: OIDC-only settlement dead-letter query and requeue.
 paths:
@@ -166,6 +166,47 @@ paths:
                 $ref: '#/components/schemas/ApiResponseTenantOrderView'
         '400':
           description: Non-numeric or overflowing path identifier, or non-positive orderId after authorization.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Order absent within the authorized merchant (ORDER_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/merchants/{merchantId}/orders/{orderId}/cancel:
+    post:
+      tags: [Merchant Orders]
+      summary: Cancel a merchant order before payment
+      description: |
+        OIDC mode only. Requires active WRITE membership and uses the
+        authorized merchant and order path. No request body or request key
+        is required. Only CREATED orders with a store snapshot transition to
+        CANCELLED. A repeat against a CANCELLED order returns its current
+        header. Payment, refund, and event publication are outside this action.
+      operationId: cancelMerchantOrder
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Current CANCELLED order header for an initial or repeated cancellation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseTenantOrderView'
+        '400':
+          description: Invalid path identifier (BAD_REQUEST) or order ineligible for pre-payment cancellation (INVALID_ORDER_STATE).
           content:
             application/json:
               schema:

@@ -32,6 +32,7 @@ class MerchantOrderController {
 
     static final String COLLECTION_PATH = "/api/merchants/{merchantId}/orders";
     static final String PATH = COLLECTION_PATH + "/{orderId}";
+    static final String CANCEL_PATH = PATH + "/cancel";
     private static final Pattern UUID_HEADER =
             Pattern.compile("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", Pattern.CASE_INSENSITIVE);
 
@@ -58,6 +59,12 @@ class MerchantOrderController {
         }
         return ApiResponse.success(commands.createIdempotently(
                 context.merchantId(), UUID.fromString(keys.getFirst()), command));
+    }
+
+    @PostMapping(CANCEL_PATH)
+    ApiResponse<TenantOrderView> cancelOrder(@PathVariable Long merchantId, @PathVariable Long orderId) {
+        var context = access.authorize(merchantId, MerchantPermission.WRITE);
+        return ApiResponse.success(commands.cancelCreated(context.merchantId(), orderId));
     }
 
     @ExceptionHandler({MethodArgumentTypeMismatchException.class, HttpMessageNotReadableException.class,
