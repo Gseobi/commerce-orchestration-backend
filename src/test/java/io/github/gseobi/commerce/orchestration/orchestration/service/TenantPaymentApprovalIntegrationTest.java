@@ -71,9 +71,9 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
         assertError(() -> confirm(payment), ErrorCode.INVALID_ORDER_STATE);
         assertThat(approvalAudits()).isOne();
         Awaitility.await().atMost(awaitTimeout()).untilAsserted(() -> {
-            assertThat(jdbc.queryForObject("""
+            assertThat(jdbc.queryForList("""
                     select status from settlements where merchant_id = ? and order_id = ?
-                    """, String.class, payment.merchant(), payment.order())).isEqualTo("REQUESTED");
+                    """, String.class, payment.merchant(), payment.order())).containsExactly("REQUESTED");
             assertThat(jdbc.queryForObject("select status from outbox_events where order_id = ?",
                     String.class, payment.order())).isEqualTo("PUBLISHED");
         });
