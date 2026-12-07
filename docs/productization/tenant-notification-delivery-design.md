@@ -1,6 +1,6 @@
 # 가맹점 알림 쓰기·전달 설계
 
-[제품화 진행 현황](saas-progress.md)의 1B 산출물이다. V13은 알림 intent 쓰기 경계를 구현하고 V14는 tenant worker와 전달 포트를 연결한다. 실제 채널·수신처 연동은 후속 범위다.
+[제품화 진행 현황](saas-progress.md)의 1B 산출물이다. V13은 알림 intent 쓰기 경계를 구현하고 V14는 tenant worker와 전달 포트를 연결한다. V15와 V17은 [수신처 참조와 전달 전 확인](tenant-notification-recipient-binding.md)을 연결한다. 실제 채널과 연락처 조회는 후속 범위다.
 
 ## 기존 경계
 
@@ -60,4 +60,4 @@ tenant worker의 저장소와 scheduler는 LEGACY processor에서 분리한다. 
 
 1. **쓰기 경계 구현 완료**. 정산 원본과 가맹점·주문 일치, 병렬 중복 이벤트 한 건, 알림 적재 실패 시 정산 트랜잭션 롤백, 기존 정산 재전달 시 소급 생성 없음, LEGACY 읽기·재시도 회귀, Modulith 경계를 검증한다.
 2. **tenant worker와 fake adapter 구현 완료**. 경쟁 선점 한 건, lease 만료 후 stale 완료 거부, retry/backoff와 상한, 결과 불명확 시 무조건 재발송하지 않는 경로, 처리 후 주문·정산 상태 불변을 검증한다. 로그와 저장 데이터에서 수신처 원문과 provider 응답 본문이 배제되는지도 확인한다.
-3. **수신처 설정과 실제 첫 채널**. 가맹점별 설정·권한 회수, 실제 provider의 멱등·receipt·오류 계약 및 timeout을 검증한 뒤 별도 변경으로 진행한다. 운영자 재처리 HTTP와 다중 채널은 별도 후속 범위다.
+3. **수신처 참조와 실제 첫 채널**. 가맹점별 수신처 참조 저장·폐기와 전달 직전 확인을 구현했다. 실제 provider의 멱등·receipt·오류 계약 및 timeout을 검증한 뒤 별도 변경으로 진행한다. 운영자 재처리 HTTP와 다중 채널은 별도 후속 범위다.
