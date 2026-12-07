@@ -12,7 +12,7 @@
 | Membership | V8, VIEWER READ / OPERATOR READ·WRITE, revoke/정지 차단, OIDC 스토어 GET의 READ adapter | 가입·초대·membership 관리 API |
 | OIDC security | RS256, 고정 JWKS, issuer/audience/claim/typ 검증, canonical actorId | 실제 IdP 연결, 로그인 UI/client, 즉시 token revoke |
 | Tenant boundary | store GET 권한, V9 owner/LEGACY guard, 내부 주문 조회·생성·결제 전 취소 및 V10 스토어 snapshot | 가맹점 알림, 정산 지급 및 SaaS HTTP 전파 |
-| 가맹점 정산 요청 | 승인·감사·outbox 원자 저장, Kafka 발행, `REQUESTED` 멱등 기록, relay lease 회수 | 지급·대사, 가맹점 DLQ 수동 재처리 |
+| 가맹점 정산 요청 | 승인·감사·outbox 원자 저장, Kafka 발행, `REQUESTED` 멱등 기록, relay lease 회수, 내부 DLQ 재등록 | 지급·대사, 운영자 DLQ 진입점·감사 |
 | 운영 | Micrometer counter, structured log, audit, SQL/runbook, Testcontainers | dashboard/alert rule, legacy outbox 및 알림의 stale PROCESSING 자동 회수 |
 | 제품 모듈 | 위 기반만 구현 | catalog/inventory, 실제 알림 채널, shipping/tracking, 비용/SLO 검증 |
 

@@ -2,6 +2,7 @@ package io.github.gseobi.commerce.orchestration.outbox.service;
 
 import io.github.gseobi.commerce.orchestration.outbox.api.OutboxPublishResult;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
+import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementRecovery;
 import java.time.Duration;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Value;
@@ -11,7 +12,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
-class TenantSettlementDeliveryStore {
+class TenantSettlementDeliveryStore implements TenantSettlementRecovery {
 
     private final JdbcTemplate jdbc;
     private final long leaseMillis;
@@ -62,6 +63,20 @@ class TenantSettlementDeliveryStore {
                 """, status, success ? 0 : 1, result.failureCode(), success, !success && exhausted,
                 !success && !exhausted, delayMillis, delivery.id(), TenantSettlementEvent.TOPIC,
                 delivery.version()) == 1;
+    }
+
+    @Override
+    @Transactional
+    public boolean requeue(long merchantId, long outboxId, long expectedVersion) {
+        return jdbc.update("""
+                update outbox_events
+                set status = 'READY', version = version + 1, retry_count = 0,
+                    next_attempt_at = current_timestamp, updated_at = current_timestamp,
+                    lease_until = null, last_attempt_at = null, dead_lettered_at = null, failure_code = null
+                where id = ? and merchant_id = ? and ownership_mode = 'TENANT'
+                  and topic = ? and event_type = 'TENANT_SETTLEMENT_REQUESTED'
+                  and status = 'DEAD_LETTER' and version = ?
+                """, outboxId, merchantId, TenantSettlementEvent.TOPIC, expectedVersion) == 1;
     }
 
     record Delivery(long id, long orderId, String payload, int retryCount, long version) {
