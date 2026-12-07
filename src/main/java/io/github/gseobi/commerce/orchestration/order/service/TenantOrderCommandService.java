@@ -12,6 +12,7 @@ import io.github.gseobi.commerce.orchestration.order.api.TenantOrderView;
 import io.github.gseobi.commerce.orchestration.order.entity.OrderStatus;
 import io.github.gseobi.commerce.orchestration.order.repository.TenantOrderWriteRepository;
 import java.math.BigDecimal;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -28,6 +29,42 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
 
     @Override
     public TenantOrderView create(Long merchantId, CreateTenantOrderCommand command) {
+        validateCreation(merchantId, command);
+        var store = stores.lockActiveStore(merchantId, command.storeId());
+        long orderId = orders.insert(merchantId, command, store.timezone(), store.recoveryPolicy());
+        return query.getOrder(merchantId, orderId);
+    }
+
+    @Override
+    public TenantOrderView createIdempotently(Long merchantId, UUID requestId, CreateTenantOrderCommand command) {
+        validateCreation(merchantId, command);
+        if (requestId == null) {
+            throw new IllegalArgumentException("Creation request ID is required.");
+        }
+
+        var existing = orders.findCreationRequest(merchantId, requestId, command);
+        if (existing.isPresent()) {
+            return replay(merchantId, existing.orElseThrow());
+        }
+
+        var store = stores.lockActiveStore(merchantId, command.storeId());
+        var inserted = orders.insertIfAbsent(merchantId, requestId, command, store.timezone(), store.recoveryPolicy());
+        if (inserted.isPresent()) {
+            return query.getOrder(merchantId, inserted.orElseThrow());
+        }
+
+        // At READ COMMITTED, the next statement can see the concurrent insert that won.
+        return replay(merchantId, orders.findCreationRequest(merchantId, requestId, command).orElseThrow());
+    }
+
+    private TenantOrderView replay(long merchantId, TenantOrderWriteRepository.CreationMatch existing) {
+        if (!existing.sameInput()) {
+            throw new BusinessException(ErrorCode.ORDER_CREATION_REQUEST_CONFLICT);
+        }
+        return query.getOrder(merchantId, existing.orderId());
+    }
+
+    private void validateCreation(Long merchantId, CreateTenantOrderCommand command) {
         requirePositive(merchantId);
         if (command == null) {
             throw new IllegalArgumentException("Order command is required.");
@@ -45,10 +82,6 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
         if (command.currency() == null || !command.currency().matches("[A-Z]{3}")) {
             throw new IllegalArgumentException("Currency must be a three-letter uppercase code.");
         }
-
-        var store = stores.lockActiveStore(merchantId, command.storeId());
-        long orderId = orders.insert(merchantId, command, store.timezone(), store.recoveryPolicy());
-        return query.getOrder(merchantId, orderId);
     }
 
     @Override

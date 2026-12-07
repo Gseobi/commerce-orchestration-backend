@@ -40,3 +40,20 @@ V10은 기존 migration을 수정하거나 임의 backfill/삭제를 하지 않�
   외부 결제 호출은 아직 연결하지 않습니다.
 - HB3d/e: event/worker/recovery 및 인증 HTTP 연결. 생성 요청 중복 방지, membership 변경 경쟁, 전체 tenant negative test.
 - 실제 IdP/PG/알림 연결 및 운영 배포는 이번 범위가 아닙니다.
+
+## V19 내부 생성 요청 멱등성
+
+`TenantOrderCommands.createIdempotently`의 호출자는 기존 WRITE 권한 확인을 마친 뒤
+같은 논리 요청에 같은 UUID를 전달합니다. 주문 행에 `creation_request_id`를 기록하며,
+가맹점·요청 ID의 tenant 전용 유니크 인덱스가 중복 생성을 막습니다.
+요청을 새로 받으면 기존 활성 스토어 잠금과 스냅샷 저장을 적용합니다.
+
+이미 처리한 요청은 스토어·고객 식별자·금액·통화를 기존 입력과 비교합니다.
+같은 입력이면 최초 주문의 현재 상태를 반환하고, 다른 입력이면
+`ORDER_CREATION_REQUEST_CONFLICT`입니다. 금액은 숫자 값으로 비교하며, 재호출은 기존
+스토어를 다시 잠그거나 주문·outbox를 추가하지 않습니다. 권한 재검증은 호출자의 책임입니다.
+
+동시 요청에서 유니크 인덱스의 패배 요청은 기본 PostgreSQL `READ COMMITTED`에서
+다음 조회로 기존 주문을 확인합니다. 생성이 롤백되면 주문과 키가 함께 사라집니다.
+기존 키 없는 주문, legacy 주문과 내부 `create`는 유지합니다. 공개 생성 HTTP와
+요청 헤더·응답 계약은 후속 작업입니다.

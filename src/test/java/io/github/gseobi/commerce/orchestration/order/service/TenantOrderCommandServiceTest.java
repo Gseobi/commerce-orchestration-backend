@@ -41,6 +41,8 @@ class TenantOrderCommandServiceTest {
         assertThatThrownBy(() -> service.create(null, command(BigDecimal.ONE))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> service.cancelCreated(1L, 0L)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> service.cancelCreated(-1L, 1L)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.createIdempotently(1L, null, command(BigDecimal.ONE)))
+                .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(stores, orders, query);
     }
 
