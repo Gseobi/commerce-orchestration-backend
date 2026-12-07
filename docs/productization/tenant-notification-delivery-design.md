@@ -1,10 +1,10 @@
 # 가맹점 알림 쓰기·전달 설계
 
-[제품화 진행 현황](saas-progress.md)의 1B 산출물이다. V13은 알림 intent 쓰기 경계를 구현한다. 아래 worker·전달 경계와 상태 전이는 후속 구현 설계다.
+[제품화 진행 현황](saas-progress.md)의 1B 산출물이다. V13은 알림 intent 쓰기 경계를 구현하고 V14는 tenant worker와 전달 포트를 연결한다. 실제 채널·수신처 연동은 후속 범위다.
 
 ## 기존 경계
 
-- `TenantNotificationStatusService`는 `notification_events`의 `TENANT` 행에서 가맹점·주문 범위의 최근 상태를 읽는다. 가맹점 정산 요청 생성 시 V13의 `READY` 알림 intent를 기록한다. tenant 알림 발송은 후속 범위다.
+- `TenantNotificationStatusService`는 `notification_events`의 `TENANT` 행에서 가맹점·주문 범위의 최근 상태를 읽는다. 가맹점 정산 요청 생성 시 V13의 `READY` 알림 intent를 기록한다. V14의 전달 경계는 테스트용 어댑터로 검증한다.
 - `NotificationApplication`과 `NotificationRetryProcessor`는 기존 LEGACY 흐름이다. 엔티티 조회는 `@SQLRestriction`으로 LEGACY 행을 제한하고, 재시도 선점 쿼리도 `ownership_mode = 'LEGACY'`를 명시한다. 기존 성공 경로는 주문 완료까지 호출한다.
 - V9는 tenant 소유권과 동일 가맹점·주문의 FK를 제공한다. [가맹점 정산 처리](../flows/tenant-settlement-request.md)는 결제 승인 Outbox 이후 Kafka로 `REQUESTED` 정산 행을 멱등 생성한다. 이 상태가 의미하는 범위는 내부 정산 요청 등록까지다.
 
@@ -31,7 +31,19 @@
 tenant 전용 유니크 인덱스가 논리 이벤트 중복을 차단한다. 기존 정산 행이나 LEGACY 알림을
 backfill하지 않는다. 채널과 수신처는 후속 전달 단계에서 결정한다.
 
-## 전송과 재시도
+## V14 전달 워커
+
+V14는 가맹점 정산 intent만 DB 시각으로 선점합니다. 행 잠금과 `SKIP LOCKED`로 병렬 선점을
+조율하고, 커밋된 버전과 lease를 확인해 완료합니다. 어댑터 호출은 트랜잭션 밖에서 실행하고,
+가맹점과 알림 ID에 기반한 같은 요청 키를 재시도에 전달합니다.
+
+- 접수 확인은 `SENT`, 확정 미접수는 30초·60초 backoff 후 재시도입니다. 세 번째 확정 미접수는 운영 확인으로 전환합니다.
+- 영구 거부, 결과 미확정, 예외, lease 만료는 `MANUAL_INTERVENTION_REQUIRED`로 전환합니다. 만료된 선점은 다시 발송하지 않고, 이전 worker의 완료도 거부합니다.
+- scheduler는 기본 비활성입니다. `app.tenant-notification.enabled=true`에는 실제 `TenantNotificationTransport` bean이 필요합니다. 테스트용 어댑터는 테스트에서만 사용합니다.
+- 기본 lease는 90초, scheduler 간격은 5초이며 한 주기당 만료 건과 처리 건은 각각 최대 20건입니다. 실제 provider와 연결할 때는 호출 timeout과 lease를 함께 검증해야 합니다.
+- 저장하는 실패 정보는 고정 코드이며, 주문·정산 상태는 전달 결과의 영향을 받지 않습니다.
+
+## 실제 전송과 재시도 계약
 
 tenant worker의 저장소와 scheduler는 LEGACY processor에서 분리한다. 기존 구현의 조건부 선점, due time, backoff, retry 상한, 수동 확인 전환 패턴을 재사용한다. DB 시각을 기준으로 `READY` 또는 전송 시각이 지난 `RETRY_SCHEDULED` 행을 `PROCESSING`으로 선점하고 version·lease를 커밋한 뒤, 트랜잭션 밖에서 adapter를 호출한다. 완료 갱신은 가맹점, event ID, `PROCESSING` 상태, 선점 version, 유효한 lease를 함께 확인한다.
 
@@ -47,5 +59,5 @@ tenant worker의 저장소와 scheduler는 LEGACY processor에서 분리한다. 
 ## 후속 구현과 검증 기준
 
 1. **쓰기 경계 구현 완료**. 정산 원본과 가맹점·주문 일치, 병렬 중복 이벤트 한 건, 알림 적재 실패 시 정산 트랜잭션 롤백, 기존 정산 재전달 시 소급 생성 없음, LEGACY 읽기·재시도 회귀, Modulith 경계를 검증한다.
-2. **tenant worker와 fake adapter**. 경쟁 선점 한 건, lease 만료 후 stale 완료 거부, retry/backoff와 상한, 결과 불명확 시 무조건 재발송하지 않는 경로, 처리 후 주문·정산 상태 불변을 검증한다. 로그와 저장 데이터에서 수신처 원문과 provider 응답 본문이 배제되는지도 확인한다.
+2. **tenant worker와 fake adapter 구현 완료**. 경쟁 선점 한 건, lease 만료 후 stale 완료 거부, retry/backoff와 상한, 결과 불명확 시 무조건 재발송하지 않는 경로, 처리 후 주문·정산 상태 불변을 검증한다. 로그와 저장 데이터에서 수신처 원문과 provider 응답 본문이 배제되는지도 확인한다.
 3. **수신처 설정과 실제 첫 채널**. 가맹점별 설정·권한 회수, 실제 provider의 멱등·receipt·오류 계약 및 timeout을 검증한 뒤 별도 변경으로 진행한다. 운영자 재처리 HTTP와 다중 채널은 별도 후속 범위다.

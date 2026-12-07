@@ -1,6 +1,6 @@
 # SaaS 진척도와 후속 작업
 
-산정 기준은 PR #22가 병합된 `main`(`c2b01fb`)과 이 변경의 V13 가맹점 알림 intent입니다. 제품 단계별 점수는 이전과 같습니다.
+산정 기준은 PR #23이 병합된 `main`(`4220f7e`)과 이 변경의 V14 가맹점 알림 전달 경계입니다. 제품 단계별 점수는 이전과 같습니다.
 [제품화 로드맵](README.md)의 P0~P6에 번호가 붙은 32개 항목을 동등하게 셌습니다.
 항목 전체 구현은 1점, 목표의 일부가 코드와 테스트에 반영된 경우 0.5점,
 설계만 있거나 목표 기능이 없는 경우 0점입니다. 이 점수는 항목 수 기준이며
@@ -10,7 +10,7 @@
 |---|---:|---|
 | P0 제품 기반 | 2 / 4 (50%) | merchant/store·기본 운영 정책 1. OIDC·membership 0.5, 거래 tenant 격리 0.5. 실제 IdP·membership 수명주기, 거래 HTTP와 tenant 알림, credential reference가 남음. |
 | P1 상품·주문 라인·재고 | 0 / 5 | SKU와 가격 snapshot, 주문 라인, 재고 원장·동시 예약·해제, 부족 알림이 남음. 기존 주문 header는 여기에 가산하지 않음. |
-| P2 알림 채널 | 0.5 / 4 | 기존 delivery retry 기반과 V13 intent 쓰기 경계 0.5. 실제 첫 채널, template/recipient, receipt·fallback·quiet-hours가 남음. |
+| P2 알림 채널 | 0.5 / 4 | 기존 delivery retry 기반, V13 intent와 V14 테스트용 전달 경계 0.5. 실제 첫 채널, template/recipient, receipt·fallback·quiet-hours가 남음. |
 | P3 결제 플랫폼 | 0.5 / 6 | mock timeout unknown/confirmation 기반 0.5. 실제 provider 계약·credential, 승인/취소/환불, signed callback, 대사가 남음. |
 | P4 운영 복구 | 0.5 / 4 | lease 회수와 운영자 DLQ 조회·재등록 0.5. 다른 worker 경로, 사업자 정책과 자동 환불 안전장치가 남음. |
 | P5 배송 | 0 / 4 | 배송 모델, carrier port, 실제 adapter, 상태 전파가 남음. |
@@ -52,7 +52,7 @@ Docker 실행 기록은 검증 근거로 연결하며, 구현 반영 여부는 �
 | 1C | IdP·membership·credential 경계 설계 | 1A·1B와 병행. 기존 OIDC 계약 기준으로 계정 연결·초대·회수와 secret reference를 설계. 실제 계정 생성과 provider 선택은 별도 결정. |
 | 2 | 운영자 DLQ 조회·재등록 HTTP | OIDC에서 조회 버전과 내부 WRITE·감사 서비스를 연결. VIEWER·타 가맹점·권한 회수 거부 및 중복 응답을 통합 테스트로 검증. |
 | 3A | tenant 알림 intent | 새 정산 요청과 알림 intent의 원자적 저장, 중복·롤백·소유권 검증을 구현. |
-| 3B | tenant 알림 전달 worker | 별도 worker와 fake adapter로 선점·lease·retry·결과 미확정 처리 검증. |
+| 3B | tenant 알림 전달 worker | 선점·lease·retry·결과 미확정 처리를 구현하고 테스트용 어댑터로 검증. 실제 채널·수신처 연동은 후속 범위. |
 | 3C | 거래 API 공개 검증 | 1C와 전달 결과를 반영해 owner 전파, write 경로, 실패·재시도·감사 및 LEGACY 차단을 검증하고 P0 종료 조건을 재평가. |
 | 4 | 상품 및 재고 | P0 경계 검증 후 catalog/SKU → 주문 라인과 가격 snapshot → 예약·해제·부족 알림 순서. |
 | 5 | 실제 알림 채널과 PG | 알림 채널 후보와 PG 계약 검토는 병행 가능. PG는 intent/confirmation → callback → 취소·환불·대사 순으로 검증. |

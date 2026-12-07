@@ -11,7 +11,7 @@
 | Merchant foundation | merchant/store, timezone, 기본 수동 복구 정책 snapshot, V7 | 영업 시간·휴일·사업자별 자동 복구 정책 |
 | Membership | V8, VIEWER READ / OPERATOR READ·WRITE, revoke/정지 차단, OIDC 스토어 GET의 READ adapter | 가입·초대·membership 관리 API |
 | OIDC security | RS256, 고정 JWKS, issuer/audience/claim/typ 검증, canonical actorId | 실제 IdP 연결, 로그인 UI/client, 즉시 token revoke |
-| Tenant boundary | store GET 권한, V9 owner/LEGACY guard, 내부 주문 조회·생성·결제 전 취소 및 V10 스토어 snapshot | 가맹점 알림 전달, 정산 지급 및 SaaS HTTP 전파 |
+| Tenant boundary | store GET 권한, V9 owner/LEGACY guard, 내부 주문 조회·생성·결제 전 취소 및 V10 스토어 snapshot | 실제 가맹점 알림 전송, 정산 지급 및 SaaS HTTP 전파 |
 | 가맹점 정산 요청 | 승인·감사·outbox 원자 저장, Kafka 발행, `REQUESTED` 멱등 기록, relay lease 회수, DLQ 조회·재등록 HTTP, 운영자 권한 확인 및 성공 감사, V13 알림 intent | 지급·대사 |
 | 운영 | Micrometer counter, structured log, audit, SQL/runbook, Testcontainers | dashboard/alert rule, legacy outbox 및 알림의 stale PROCESSING 자동 회수 |
 | 제품 모듈 | 위 기반만 구현 | catalog/inventory, 실제 알림 채널, shipping/tracking, 비용/SLO 검증 |
@@ -68,7 +68,7 @@ HB3a 내부 주문 조회에 이어 [HB3b 내부 생성·취소](productization/
 [HB3c-3 정산·알림 조회](productization/tenant-downstream-status.md)와
 [HB3c-4 승인 결과 적용](productization/tenant-payment-approval.md)을 구현했습니다.
 [정산 요청과 relay 복구](flows/tenant-settlement-request.md)까지 연결했습니다.
-운영 승인 verifier, 가맹점 결제 HTTP, 가맹점 알림 전달 및 지급·대사가 남아 있습니다.
+운영 승인 verifier, 가맹점 결제 HTTP, 가맹점 알림은 V14 worker를 테스트용 어댑터로 검증합니다. 실제 채널·수신처 연동과 지급·대사가 남아 있습니다.
 실제 IdP는 후보 비교만 진행하며 선택·계정 생성·설치·운영 연결은 별도 승인입니다.
 실제 계정/가입/초대와 SaaS 주문 HTTP API는 아직 구현하지 않았습니다.
 달성률과 후속 PR 순서는 [SaaS 진척도와 후속 작업](productization/saas-progress.md)에서 확인합니다.
