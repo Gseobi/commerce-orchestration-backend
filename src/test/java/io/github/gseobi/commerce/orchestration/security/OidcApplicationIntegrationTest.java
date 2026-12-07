@@ -18,6 +18,10 @@ import io.github.gseobi.commerce.orchestration.merchant.entity.MerchantMembershi
 import io.github.gseobi.commerce.orchestration.merchant.entity.MembershipRole;
 import io.github.gseobi.commerce.orchestration.merchant.repository.MerchantMembershipRepository;
 import io.github.gseobi.commerce.orchestration.merchant.repository.MerchantRepository;
+import io.github.gseobi.commerce.orchestration.order.api.CreateTenantOrderCommand;
+import io.github.gseobi.commerce.orchestration.order.api.TenantOrderCommands;
+import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
+import java.math.BigDecimal;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -29,6 +33,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.context.ApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -51,6 +56,10 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
     private MerchantMembershipRepository memberships;
     @Autowired
     private MerchantRepository merchantRepository;
+    @Autowired
+    private TenantOrderCommands orders;
+    @Autowired
+    private JdbcTemplate jdbc;
 
     private static TestJwksServer fixture() {
         try {
@@ -264,6 +273,70 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
                         .header("Authorization", "Bearer " + FIXTURE.token()))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("BAD_REQUEST"))
                 .andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @Test
+    void merchantSettlementDeadLetterHttpChecksMembershipVersionAndAudit() throws Exception {
+        StoreView first = store("FIRST");
+        StoreView second = store("SECOND");
+        var viewer = member(first, "actor-1", MembershipRole.VIEWER);
+        member(first, "actor-2", MembershipRole.OPERATOR);
+        long outboxId = deadLetter(first);
+        long foreignOutboxId = deadLetter(second);
+        String collection = "/api/merchants/" + first.merchantId() + "/settlement-dead-letters";
+        String target = collection + "/" + outboxId + "/requeue";
+        String viewerToken = "Bearer " + FIXTURE.token();
+        String operatorToken = "Bearer " + FIXTURE.token(
+                FIXTURE.claims().subject("actor-2").build(), FIXTURE.key, "at+jwt");
+
+        mvc.perform(get(collection)).andExpect(status().isUnauthorized());
+        mvc.perform(get(collection).header("Authorization", viewerToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].outboxId").value(outboxId))
+                .andExpect(jsonPath("$.data[0].version").value(3))
+                .andExpect(jsonPath("$.data[0].failureCode").value("Timeout"))
+                .andExpect(jsonPath("$.data[0].payload").doesNotExist());
+        mvc.perform(get(collection).param("afterOutboxId", Long.toString(outboxId))
+                        .header("Authorization", viewerToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(post(target).param("expectedVersion", "3").header("Authorization", viewerToken))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/merchants/" + second.merchantId() + "/settlement-dead-letters")
+                        .header("Authorization", operatorToken))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(collection + "/" + foreignOutboxId + "/requeue")
+                        .param("expectedVersion", "3").header("Authorization", operatorToken))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TENANT_SETTLEMENT_REQUEUE_CONFLICT"));
+        mvc.perform(post(target).header("Authorization", operatorToken)).andExpect(status().isBadRequest());
+        mvc.perform(post(target).param("expectedVersion", "2").header("Authorization", operatorToken))
+                .andExpect(status().isConflict());
+        mvc.perform(post(target).param("expectedVersion", "3").header("Authorization", operatorToken))
+                .andExpect(status().isNoContent());
+        mvc.perform(post(target).param("expectedVersion", "3").header("Authorization", operatorToken))
+                .andExpect(status().isConflict());
+        viewer.revoke();
+        memberships.saveAndFlush(viewer);
+        mvc.perform(get(collection).header("Authorization", viewerToken)).andExpect(status().isForbidden());
+        assertThat(jdbc.queryForObject("select status from outbox_events where id = ?", String.class, outboxId))
+                .isEqualTo("READY");
+        assertThat(jdbc.queryForObject("select status from outbox_events where id = ?", String.class, foreignOutboxId))
+                .isEqualTo("DEAD_LETTER");
+        assertThat(jdbc.queryForObject("""
+                select count(*) from audit_logs where action = 'TENANT_SETTLEMENT_REQUEUED' and merchant_id = ?
+                """, Long.class, first.merchantId())).isOne();
+    }
+
+    private long deadLetter(StoreView store) {
+        long order = orders.create(store.merchantId(), new CreateTenantOrderCommand(
+                store.id(), "fixture", BigDecimal.TEN, "KRW")).orderId();
+        return java.util.Objects.requireNonNull(jdbc.queryForObject("""
+                insert into outbox_events (
+                    ownership_mode, merchant_id, order_id, topic, event_type, payload, status,
+                    version, failure_code, created_at, updated_at
+                ) values ('TENANT', ?, ?, ?, 'TENANT_SETTLEMENT_REQUESTED', '{}', 'DEAD_LETTER',
+                    3, 'Timeout', current_timestamp, current_timestamp)
+                returning id
+                """, Long.class, store.merchantId(), order, TenantSettlementEvent.TOPIC));
     }
 
     private StoreView store(String code) {

@@ -1,5 +1,6 @@
 @org.springframework.modulith.ApplicationModule(
         allowedDependencies = {
+                "admin::api",
                 "common::api",
                 "common::error",
                 "common::web",

@@ -63,11 +63,13 @@ public class SecurityConfig {
             RestAuthenticationEntryPoint entryPoint, RestAccessDeniedHandler denied, RequestTraceFilter trace)
             throws Exception {
         common(http, entryPoint, trace);
-        // Expose only the verified read slice; legacy and future routes stay closed.
+        // Expose the merchant endpoints only for their implemented methods.
         http.authorizeHttpRequests(authorize -> authorize
                 .requestMatchers("/error").permitAll()
                 .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/merchants/{merchantId}/stores/{storeId}").authenticated()
+                .requestMatchers(HttpMethod.GET, TenantSettlementDeadLetterController.PATH).authenticated()
+                .requestMatchers(HttpMethod.POST, TenantSettlementDeadLetterController.REQUEUE_PATH).authenticated()
                 .anyRequest().denyAll())
                 .exceptionHandling(exceptions -> exceptions.accessDeniedHandler(denied))
                 .oauth2ResourceServer(resource -> resource

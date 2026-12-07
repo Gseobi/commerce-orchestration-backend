@@ -12,7 +12,7 @@
 | Membership | V8, VIEWER READ / OPERATOR READ·WRITE, revoke/정지 차단, OIDC 스토어 GET의 READ adapter | 가입·초대·membership 관리 API |
 | OIDC security | RS256, 고정 JWKS, issuer/audience/claim/typ 검증, canonical actorId | 실제 IdP 연결, 로그인 UI/client, 즉시 token revoke |
 | Tenant boundary | store GET 권한, V9 owner/LEGACY guard, 내부 주문 조회·생성·결제 전 취소 및 V10 스토어 snapshot | 가맹점 알림, 정산 지급 및 SaaS HTTP 전파 |
-| 가맹점 정산 요청 | 승인·감사·outbox 원자 저장, Kafka 발행, `REQUESTED` 멱등 기록, relay lease 회수, 내부 DLQ 재등록, 운영자 WRITE 확인 및 성공 감사 | 지급·대사, 운영자 DLQ HTTP |
+| 가맹점 정산 요청 | 승인·감사·outbox 원자 저장, Kafka 발행, `REQUESTED` 멱등 기록, relay lease 회수, DLQ 조회·재등록 HTTP, 운영자 권한 확인 및 성공 감사 | 지급·대사 |
 | 운영 | Micrometer counter, structured log, audit, SQL/runbook, Testcontainers | dashboard/alert rule, legacy outbox 및 알림의 stale PROCESSING 자동 회수 |
 | 제품 모듈 | 위 기반만 구현 | catalog/inventory, 실제 알림 채널, shipping/tracking, 비용/SLO 검증 |
 
@@ -25,11 +25,11 @@
 |---|---|---|
 | `disabled` (기본) | demo 발급 bean 없음 | GET `/actuator/health`, `/error` 외 차단 |
 | `demo` | 호출자가 username/role을 지정하는 데모 JWT | local/test/integration-test opt-in. 기존 주문 JWT, 전역 admin ADMIN 보호 |
-| `oidc` | 외부 access token 검증만 수행. authority 자동 매핑 없음 | 단일 store GET은 active READ membership 필요. 유효 token도 legacy business/admin `403` |
+| `oidc` | 외부 access token 검증만 수행. authority 자동 매핑 없음 | 스토어·정산 DLQ 조회는 READ, 정산 DLQ 재등록은 WRITE membership 필요. 유효 token도 legacy business/admin `403` |
 
 `demo`는 production identity가 아닙니다. `prod`/`production` + demo는 startup 실패입니다.
 OIDC에서 invalid/missing token은 protected 요청에 `401`이며, token의 role/scope/merchantId로
-권한을 만들지 않습니다. OIDC 업무 경로는 [스토어 GET](productization/merchant-tenant-http-access.md) 하나뿐입니다.
+권한을 만들지 않습니다. OIDC 업무 경로는 [스토어 조회](productization/merchant-tenant-http-access.md)와 [정산 DLQ 조회·재등록](flows/tenant-settlement-request.md#운영자-http)입니다.
 외부 JWKS rotation은 fixture로 검증했지만 demo signing-key rotation은 미구현입니다.
 
 ## Local Verification / 재현 명령

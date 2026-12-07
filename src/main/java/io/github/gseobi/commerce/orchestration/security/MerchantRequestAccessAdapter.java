@@ -18,6 +18,10 @@ class MerchantRequestAccessAdapter {
     private final MerchantAccessApplication access;
 
     MerchantAccessContext authorize(Long merchantId, MerchantPermission permission) {
+        return access.authorize(merchantId, trustedActorId(), permission);
+    }
+
+    String trustedActorId() {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         if (!(authentication instanceof JwtAuthenticationToken jwt) || !jwt.isAuthenticated()) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
@@ -36,6 +40,6 @@ class MerchantRequestAccessAdapter {
         if (!actorId.equals(jwt.getName())) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
-        return access.authorize(merchantId, actorId, permission);
+        return actorId;
     }
 }
