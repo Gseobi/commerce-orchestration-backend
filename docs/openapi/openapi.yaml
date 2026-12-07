@@ -8,9 +8,9 @@ info:
 
     Auth, Orders, and Admin Recovery paths are the implemented demo-mode APIs.
     They require APP_SECURITY_MODE=demo with a local/test profile. Default disabled
-    mode denies business access. OIDC mode exposes only the merchant-scoped store
-    GET path after verified identity and active READ membership checks; legacy
-    Orders/Admin/Auth paths stay denied. No production IdP connection is claimed.
+    mode denies business access. OIDC mode exposes merchant-scoped store and settlement dead-letter reads
+    with READ membership and settlement dead-letter requeue with WRITE membership.
+    Legacy Orders/Admin/Auth paths stay denied. No production IdP connection is claimed.
 
     This document describes only currently implemented endpoints. Future scope
     items such as provider callbacks, WebClient timeout confirmation flow,
@@ -31,6 +31,8 @@ tags:
     description: Public health check endpoint.
   - name: Merchant Stores
     description: OIDC-only merchant-scoped read access with database membership authorization.
+  - name: Merchant Settlement Recovery
+    description: OIDC-only settlement dead-letter query and requeue.
 paths:
   /api/merchants/{merchantId}/stores/{storeId}:
     get:
@@ -71,6 +73,71 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           description: Store is absent within the authorized merchant (STORE_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/merchants/{merchantId}/settlement-dead-letters:
+    get:
+      tags: [Merchant Settlement Recovery]
+      summary: List a merchant's settlement dead letters
+      description: OIDC only. Active READ membership is required. Returns up to 100 rows in ascending Outbox ID order.
+      operationId: listMerchantSettlementDeadLetters
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - name: afterOutboxId
+          in: query
+          description: Last Outbox ID on the previous page.
+          schema: {type: integer, format: int64, minimum: 0, default: 0}
+      responses:
+        '200':
+          description: Tenant settlement dead letters within the authorized merchant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseSettlementDeadLetters'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/merchants/{merchantId}/settlement-dead-letters/{outboxId}/requeue:
+    post:
+      tags: [Merchant Settlement Recovery]
+      summary: Requeue an observed version of a settlement dead letter
+      description: OIDC only. Active WRITE membership is required. Requeue and audit commit together.
+      operationId: requeueMerchantSettlementDeadLetter
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - name: outboxId
+          in: path
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+        - name: expectedVersion
+          in: query
+          required: true
+          description: Version from the dead-letter list.
+          schema: {type: integer, format: int64, minimum: 0}
+      responses:
+        '204':
+          description: Requeued. The relay publishes the event asynchronously.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: No requeueable row matches the authorized merchant, Outbox ID and version.
           content:
             application/json:
               schema:
@@ -686,6 +753,21 @@ components:
                 message: 서버 내부 오류가 발생했습니다.
                 data: null
   schemas:
+    ApiResponseSettlementDeadLetters:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              type: array
+              maxItems: 100
+              items:
+                type: object
+                required: [outboxId, version, failureCode]
+                properties:
+                  outboxId: {type: integer, format: int64}
+                  version: {type: integer, format: int64}
+                  failureCode: {type: string, nullable: true}
     ApiResponseStoreView:
       allOf:
         - $ref: '#/components/schemas/ApiResponseBase'

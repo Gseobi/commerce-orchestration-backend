@@ -176,7 +176,7 @@ draw.io 자산은 [Diagram Guide](/docs/diagrams/README.md) 기준으로 관리�
 
 - 기존 demo 업무 흐름의 외부 진입점은 `OrderController`입니다. disabled/oidc에서는 차단됩니다.
 - 인증용 `AuthController`는 explicit demo mode에서만 생성되는 JWT 발급 보조 엔드포인트입니다.
-- merchant/store 내부 계약과 OIDC-only 스토어 GET API가 있습니다. READ membership을 DB에서 확인합니다.
+- OIDC 스토어와 정산 DLQ 조회는 READ, 정산 DLQ 재등록은 WRITE membership을 DB에서 확인합니다. [정산 DLQ 요청 예시](docs/flows/tenant-settlement-request.md#운영자-http)를 참고하세요.
 - `CommerceOrchestrationService`는 주문 이후 흐름 제어를 담당합니다.
 - `NotificationRetryProcessor`는 `RETRY_SCHEDULED` notification event의 due retry 처리를 담당합니다.
 - `payment`, `settlement`, `notification`, `outbox`, `audit`는 각자 자기 repository를 내부 service가 소유합니다.

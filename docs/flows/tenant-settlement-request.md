@@ -35,7 +35,16 @@ Relay는 DB에서 이벤트를 선점하고 `PROCESSING` 상태 및 lease를 커
 재등록에 성공하면 `TENANT_SETTLEMENT_REQUEUED` 감사 기록을 같은 트랜잭션에서
 저장합니다. 감사에는 가맹점·주문, Outbox ID, 재등록 전 버전, actor ID를 남깁니다.
 감사가 실패하면 재등록도 롤백됩니다. 권한 거부나 버전 불일치로 상태가 바뀌지
-않은 요청은 성공 감사로 기록하지 않습니다. 운영자 HTTP와 OIDC 연결은 후속 범위입니다.
+않은 요청은 성공 감사로 기록하지 않습니다.
+
+## 운영자 HTTP
+
+OIDC 모드에서 검증된 access token의 issuer/subject로 호출자를 식별하고 매 요청 가맹점 membership을 확인합니다.
+
+- `GET /api/merchants/{merchantId}/settlement-dead-letters?afterOutboxId=0`은 READ 권한으로 조회합니다. ID 오름차순 최대 100건의 outbox ID, 버전, 실패 코드를 반환합니다. 다음 페이지에는 마지막 ID를 전달합니다.
+- `POST /api/merchants/{merchantId}/settlement-dead-letters/{outboxId}/requeue?expectedVersion=3`은 WRITE 권한으로 조회 결과의 버전을 전달합니다. 성공 시 이벤트 재등록과 감사 기록을 커밋하고 `204`를 반환합니다. 실제 재발행은 relay에서 처리합니다.
+- 토큰이 없거나 유효하지 않으면 `401`, 권한이나 활성 membership이 없으면 `403`, 숫자 입력이 잘못되었거나 버전이 누락되면 `400`입니다.
+- 현재 가맹점에서 재등록 조건에 맞는 행이 없으면 `409 TENANT_SETTLEMENT_REQUEUE_CONFLICT`를 반환합니다. 타 가맹점의 ID, 없는 ID, 이전 버전과 이미 재등록한 요청에도 같은 응답을 사용합니다. 상태 확인이 필요하면 목록을 다시 조회합니다.
 
 ## 격리 환경에서 재현
 

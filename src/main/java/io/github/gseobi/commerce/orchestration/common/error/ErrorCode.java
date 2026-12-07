@@ -16,6 +16,8 @@ public enum ErrorCode {
     NOTIFICATION_EVENT_NOT_FOUND(HttpStatus.NOT_FOUND, "NOTIFICATION_EVENT_NOT_FOUND", "알림 이벤트를 찾을 수 없습니다."),
     OUTBOX_PUBLISH_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "OUTBOX_PUBLISH_FAILED", "Outbox publish에 실패했습니다."),
     OUTBOX_EVENT_NOT_FOUND(HttpStatus.NOT_FOUND, "OUTBOX_EVENT_NOT_FOUND", "Outbox 이벤트를 찾을 수 없습니다."),
+    TENANT_SETTLEMENT_REQUEUE_CONFLICT(HttpStatus.CONFLICT, "TENANT_SETTLEMENT_REQUEUE_CONFLICT",
+            "재등록할 수 있는 정산 이벤트가 없습니다."),
     ADMIN_REPROCESS_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "ADMIN_REPROCESS_NOT_ALLOWED", "현재 상태에서는 재처리할 수 없습니다."),
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "인증이 필요합니다."),
     FORBIDDEN(HttpStatus.FORBIDDEN, "FORBIDDEN", "접근 권한이 없습니다."),
