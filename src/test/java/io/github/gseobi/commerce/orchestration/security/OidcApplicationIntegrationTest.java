@@ -22,6 +22,7 @@ import io.github.gseobi.commerce.orchestration.order.api.CreateTenantOrderComman
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderCommands;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
 import java.math.BigDecimal;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -33,6 +34,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.context.ApplicationContext;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -392,6 +394,83 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
                     .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
                     .andExpect(jsonPath("$.data").isEmpty());
         }
+    }
+
+    @Test
+    void merchantOrderCreationChecksWriteMembershipAndReplaysByRequestKey() throws Exception {
+        StoreView first = store("FIRST");
+        StoreView other = store("SECOND");
+        var operator = member(first, "actor-1", MembershipRole.OPERATOR);
+        member(first, "actor-2", MembershipRole.VIEWER);
+        String path = "/api/merchants/" + first.merchantId() + "/orders";
+        String token = "Bearer " + FIXTURE.token();
+        String viewer = "Bearer " + FIXTURE.token(FIXTURE.claims().subject("actor-2").build(), FIXTURE.key, "at+jwt");
+        String key = UUID.randomUUID().toString();
+        String body = orderBody(first.id(), "10.00");
+
+        mvc.perform(post(path).header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        for (String target : java.util.List.of(path, "/api/merchants/" + other.merchantId() + "/orders")) {
+            mvc.perform(post(target).header("Authorization", target.equals(path) ? viewer : token)
+                            .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(post(path).header("Authorization", token).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(orderBody(other.id(), "10.00")))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("STORE_NOT_FOUND"));
+
+        mvc.perform(post(path).header("Authorization", token).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("CREATED"))
+                .andExpect(jsonPath("$.data.merchantId").value(first.merchantId()))
+                .andExpect(jsonPath("$.data.customerId").doesNotExist());
+        long orderId = java.util.Objects.requireNonNull(jdbc.queryForObject("select id from orders", Long.class));
+        mvc.perform(post(path).header("Authorization", token).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(orderBody(first.id(), "10")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.orderId").value(orderId));
+        mvc.perform(post(path).header("Authorization", token).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(orderBody(first.id(), "11.00")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ORDER_CREATION_REQUEST_CONFLICT"));
+
+        operator.revoke();
+        memberships.saveAndFlush(operator);
+        mvc.perform(post(path).header("Authorization", token).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        assertThat(jdbc.queryForObject("select count(*) from orders", Long.class)).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events", Long.class)).isZero();
+    }
+
+    @Test
+    void merchantOrderCreationRejectsMalformedInputWithoutEchoingIt() throws Exception {
+        StoreView store = store("FIRST");
+        member(store, "actor-1", MembershipRole.OPERATOR);
+        String path = "/api/merchants/" + store.merchantId() + "/orders";
+        String token = "Bearer " + FIXTURE.token();
+        String key = UUID.randomUUID().toString();
+        String body = orderBody(store.id(), "10.00");
+
+        mvc.perform(post(path).header("Authorization", token).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+        mvc.perform(post(path).header("Authorization", token).header("Idempotency-Key", key, key)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(path).header("Authorization", token).header("Idempotency-Key", "1-1-1-1-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("잘못된 요청입니다."));
+        mvc.perform(post(path).header("Authorization", token).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content("{malformed"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("잘못된 요청입니다."));
+        mvc.perform(post(path).header("Authorization", token).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(orderBody(store.id(), "10.001")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("잘못된 요청입니다."));
+        assertThat(jdbc.queryForObject("select count(*) from orders", Long.class)).isZero();
+    }
+
+    private String orderBody(long storeId, String amount) {
+        return """
+                {"storeId":%d,"customerId":"fixture","totalAmount":%s,"currency":"KRW"}
+                """.formatted(storeId, amount);
     }
 
     private long tenantOrder(StoreView store) {

@@ -55,5 +55,23 @@ V10은 기존 migration을 수정하거나 임의 backfill/삭제를 하지 않�
 
 동시 요청에서 유니크 인덱스의 패배 요청은 기본 PostgreSQL `READ COMMITTED`에서
 다음 조회로 기존 주문을 확인합니다. 생성이 롤백되면 주문과 키가 함께 사라집니다.
-기존 키 없는 주문, legacy 주문과 내부 `create`는 유지합니다. 공개 생성 HTTP와
-요청 헤더·응답 계약은 후속 작업입니다.
+기존 키 없는 주문, legacy 주문과 내부 `create`는 유지합니다. 생성 HTTP는 아래 계약을 사용합니다.
+
+## OIDC 주문 생성
+
+`POST /api/merchants/{merchantId}/orders`는 검증된 access token과 활성 가맹점의
+WRITE membership을 요구합니다. 가맹점 범위는 경로와 권한 확인 결과에서 가져옵니다.
+`Idempotency-Key` 헤더에는 요청마다 정규 UUID 하나를 넣고, 재호출에는 같은 값을 사용합니다.
+
+```http
+POST /api/merchants/1/orders
+Content-Type: application/json
+Idempotency-Key: 4a255ba5-8641-47c8-b37e-d2111c1a8ab3
+
+{"storeId":2,"customerId":"fixture","totalAmount":10.25,"currency":"KRW"}
+```
+
+최초 요청과 같은 내용의 재호출 모두 `200`이며 주문의 현재 헤더를 반환합니다.
+같은 키로 입력이 바뀌면 `409 ORDER_CREATION_REQUEST_CONFLICT`입니다.
+입력 오류는 `400`, 토큰 오류는 `401`, 권한 부족은 `403`, 신규 생성에서 사용할 수 없는
+스토어는 `404 STORE_NOT_FOUND`입니다. 주문 생성의 범위는 주문 헤더 기록까지입니다.

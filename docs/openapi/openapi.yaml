@@ -9,7 +9,7 @@ info:
     Auth, Orders, and Admin Recovery paths are the implemented demo-mode APIs.
     They require APP_SECURITY_MODE=demo with a local/test profile. Default disabled
     mode denies business access. OIDC mode exposes merchant-scoped store, order detail, and settlement dead-letter reads
-    with READ membership and settlement dead-letter requeue with WRITE membership.
+    with READ membership and merchant order creation and settlement dead-letter requeue with WRITE membership.
     Legacy Orders/Admin/Auth paths stay denied. No production IdP connection is claimed.
 
     This document describes only currently implemented endpoints. Future scope
@@ -75,6 +75,65 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           description: Store is absent within the authorized merchant (STORE_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/merchants/{merchantId}/orders:
+    post:
+      tags: [Merchant Orders]
+      summary: Create a merchant order with a request key
+      description: |
+        OIDC mode only. Requires active WRITE membership. Scope comes from
+        the authorized merchant path. The same key and input return the current
+        order header. Order creation does not start payment or publish an event.
+      operationId: createMerchantOrder
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: One canonical UUID per logical request.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [storeId, customerId, totalAmount, currency]
+              properties:
+                storeId: {type: integer, format: int64, minimum: 1}
+                customerId: {type: string, minLength: 1, maxLength: 100}
+                totalAmount: {type: number, minimum: 0.01, maximum: 9999999999999999.99, multipleOf: 0.01}
+                currency: {type: string, pattern: '^[A-Z]{3}$'}
+      responses:
+        '200':
+          description: Current order header for a new or replayed request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseTenantOrderView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The store is absent or unavailable within the authorized merchant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseError'
+        '409':
+          description: This merchant already used the request key with different order fields.
           content:
             application/json:
               schema:
