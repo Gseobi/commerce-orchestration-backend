@@ -11,6 +11,7 @@ import io.github.gseobi.commerce.orchestration.order.api.TenantOrderCommands;
 import io.github.gseobi.commerce.orchestration.outbox.api.OutboxPublishResult;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementOutbox;
+import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementRecovery;
 import io.github.gseobi.commerce.orchestration.settlement.api.TenantSettlementRequests;
 import java.math.BigDecimal;
 import java.util.Objects;
@@ -33,6 +34,7 @@ class TenantSettlementLeaseIntegrationTest extends TestcontainersIntegrationSupp
 
     @Autowired private TenantSettlementDeliveryStore store;
     @Autowired private TenantSettlementOutbox outbox;
+    @Autowired private TenantSettlementRecovery recovery;
     @Autowired private TenantSettlementRequests settlements;
     @Autowired private MerchantApplication merchants;
     @Autowired private TenantOrderCommands orders;
@@ -85,6 +87,42 @@ class TenantSettlementLeaseIntegrationTest extends TestcontainersIntegrationSupp
         assertThat(store.claim()).isEmpty();
         assertThat(jdbc.queryForObject("select status from outbox_events where id = ?",
                 String.class, retry.id())).isEqualTo("DEAD_LETTER");
+    }
+
+    @Test
+    void requeuesOnlyOneMatchingDeadLetterVersionAndPreservesSettlementIdempotency() throws Exception {
+        var event = prepareRequest();
+        var first = store.claim().orElseThrow();
+        var failure = OutboxPublishResult.failure("Timeout", "simulated");
+        assertThat(recovery.requeue(event.merchantId(), first.id(), first.version())).isFalse();
+        settlements.request(event.merchantId(), event.orderId());
+        assertThat(store.finish(first, failure, true, 0)).isTrue();
+
+        assertThat(recovery.requeue(event.merchantId() + 1, first.id(), first.version())).isFalse();
+        assertThat(recovery.requeue(event.merchantId(), first.id(), first.version() - 1)).isFalse();
+        var start = new CompletableFuture<Void>();
+        var requeueA = start.thenApplyAsync(ignored ->
+                recovery.requeue(event.merchantId(), first.id(), first.version()));
+        var requeueB = start.thenApplyAsync(ignored ->
+                recovery.requeue(event.merchantId(), first.id(), first.version()));
+        start.complete(null);
+        assertThat(Stream.of(requeueA.get(10, TimeUnit.SECONDS), requeueB.get(10, TimeUnit.SECONDS)))
+                .containsExactlyInAnyOrder(true, false);
+
+        var replay = store.claim().orElseThrow();
+        assertThat(replay.id()).isEqualTo(first.id());
+        assertThat(replay.retryCount()).isZero();
+        assertThat(replay.version()).isGreaterThan(first.version());
+        assertThat(store.finish(first, OutboxPublishResult.success(), false, 0)).isFalse();
+
+        assertThat(store.finish(replay, failure, true, 0)).isTrue();
+        assertThat(recovery.requeue(event.merchantId(), first.id(), first.version())).isFalse();
+        assertThat(recovery.requeue(event.merchantId(), replay.id(), replay.version())).isTrue();
+        var finalAttempt = store.claim().orElseThrow();
+        settlements.request(event.merchantId(), event.orderId());
+        assertThat(store.finish(finalAttempt, OutboxPublishResult.success(), false, 0)).isTrue();
+        assertThat(jdbc.queryForObject("select count(*) from settlements where source_outbox_id = ?",
+                Long.class, finalAttempt.id())).isOne();
     }
 
     private TenantSettlementEvent prepareRequest() {

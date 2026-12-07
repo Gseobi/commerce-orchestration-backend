@@ -10,7 +10,18 @@ Kafka 전송은 at-least-once를 전제로 합니다. 운영 배포에서는 브
 
 Relay는 DB에서 이벤트를 선점하고 `PROCESSING` 상태 및 lease를 커밋한 뒤 Kafka를 호출합니다. lease에는 기존 outbox 버전을 사용합니다. DB 시각으로 lease가 만료되면 다른 worker가 새 버전으로 회수합니다. 이전 버전을 보유한 worker와 이미 만료된 worker의 완료 업데이트는 거부됩니다.
 
-전송 오류는 기존 outbox 설정의 backoff와 최대 재시도 횟수를 사용합니다. 한도를 넘으면 `DEAD_LETTER`에 남으며 가맹점 범위의 수동 재처리는 후속 범위입니다. 발행 성공 후 완료 기록 전 프로세스가 멈추면 Kafka에 재발행할 수 있고 consumer의 DB 제약으로 정산 행은 중복 생성되지 않습니다. 기본 lease는 90초이며 운영 설정은 Kafka producer의 최대 대기 시간을 고려해 결정합니다.
+전송 오류는 기존 outbox 설정의 backoff와 최대 재시도 횟수를 사용합니다. 한도를 넘으면 `DEAD_LETTER`에 남습니다. 발행 성공 후 완료 기록 전 프로세스가 멈추면 Kafka에 재발행할 수 있고 consumer의 DB 제약으로 정산 행은 중복 생성되지 않습니다. 기본 lease는 90초이며 운영 설정은 Kafka producer의 최대 대기 시간을 고려해 결정합니다.
+
+## 내부 dead-letter 재등록
+
+내부 호출자는 권한을 확인한 가맹점 ID, outbox ID, 조회한 이벤트 버전을
+`TenantSettlementRecovery.requeue`에 전달합니다. 세 값이 일치하는 가맹점 정산
+`DEAD_LETTER` 이벤트만 `READY`로 전환합니다. 같은 outbox ID를 유지하고 버전을
+올리며 발행 재시도 예산을 초기화합니다. 동시 요청은 한 건만 성공하고, 다시
+`DEAD_LETTER`에 도달해도 이전 버전으로 재등록할 수 없습니다.
+재발행 후에도 정산 consumer는 같은 outbox ID로 정산 요청을 한 건만 유지합니다.
+
+운영자 HTTP 진입점, 권한 확인 어댑터, 재등록 감사 이력은 후속 범위입니다.
 
 ## 격리 환경에서 재현
 
@@ -27,5 +38,6 @@ Relay는 DB에서 이벤트를 선점하고 `PROCESSING` 상태 및 lease를 커
 | outbox 쓰기 실패 | 주문 `PAYMENT_PENDING`, 결제 `READY`, 승인 감사·outbox 0건 |
 | worker 중단과 lease 만료 | 새 worker가 같은 outbox를 회수, 이전 worker의 완료는 거부, 정산 행 1건 |
 | Kafka 발행 실패 결과 | backoff 중 선점 불가, 한도 도달 시 `DEAD_LETTER` |
+| dead-letter 재등록 | 가맹점·버전 불일치 차단, 동시 재등록 한 건, 중복 정산 요청 방지 |
 
 정상 경로는 테스트 Kafka 브로커를 사용합니다. worker 중단은 lease 시간을 DB에서 만료시켜 재현하고, 발행 실패 테스트는 실패 결과를 주입합니다. 실제 운영 브로커 장애와 처리량 측정은 별도 검증입니다.
