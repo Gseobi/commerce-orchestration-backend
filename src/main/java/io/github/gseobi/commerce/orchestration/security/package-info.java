@@ -5,6 +5,7 @@
                 "common::error",
                 "common::web",
                 "merchant::api",
+                "order::api",
                 "config"
         }
 )

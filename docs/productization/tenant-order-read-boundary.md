@@ -1,23 +1,42 @@
-# HB3a Tenant Order Read Boundary / 내부 조회 경계
+# Tenant Order Read Boundary / 내부 조회와 OIDC 주문 상세
 
 - Date: 2026-10-17, base `8405a88`
-- Scope: HB3의 첫 delivery unit. 내부 주문 header 조회만 구현하며 HB3 전체 완료가 아닙니다.
+- 최초 범위: HB3a에서 내부 주문 헤더 조회 포트를 구현했습니다. 현재 OIDC 주문 상세 계약은 아래를 참고합니다.
 
 ## Contract / 구현 범위
 
 `order::api`의 `TenantOrderQuery.getOrder(merchantId, orderId)`는 두 양수 ID를 모두 요구합니다.
 호출자는 사전에 신뢰된 인증 identity로 membership/merchant 상태와 READ 권한을 확인해야 합니다.
-이 port는 인증·권한 증명이나 HTTP endpoint가 아니며 body/header의 merchant ID를 그대로 전달해서는 안 됩니다.
-현재 HTTP/controller/orchestration/worker에서 이 port를 호출하지 않습니다.
+이 포트의 호출자는 신뢰된 권한 확인 결과의 merchant ID를 전달해야 합니다.
+OIDC 주문 상세 컨트롤러는 아래 계약에 따라 이 포트를 호출합니다.
 
 - `TENANT + merchant_id + id`를 한 query에서 제한하고 foreign/legacy/missing은 모두 `ORDER_NOT_FOUND`.
 - null/0/음수 ID는 DB 조회 이전 거부. owner 없는 overload/global fallback 없음.
 - immutable `TenantOrderView`: merchantId/orderId/status/totalAmount/currency만 반환.
   customerId/description, payment/settlement/notification 상세는 반환하지 않음.
 - 기존 `Order`의 LEGACY restriction과 writer/workflow/worker/admin 경계 유지.
-- 새 dependency, migration, 설정, HTTP/OpenAPI path, metric/log 추가 없음.
+- 내부 조회는 별도 dependency, migration, metric/log를 요구하지 않습니다.
 - HB3a 조회 테스트의 TENANT fixture는 격리된 Testcontainers JDBC로 생성합니다.
   후속 [HB3b](tenant-order-write-boundary.md)는 내부 생성·취소 포트를 추가했으며 HTTP에는 노출하지 않습니다.
+
+## OIDC 주문 상세
+
+`GET /api/merchants/{merchantId}/orders/{orderId}`는 `APP_SECURITY_MODE=oidc`에서
+검증된 access token과 활성 가맹점의 `READ` membership을 요구합니다. 신뢰된 issuer와
+subject에서 actor를 계산하고, 권한 확인 결과의 merchant ID로 주문 포트를 호출합니다.
+응답은 `ApiResponse<TenantOrderView>`이며 merchantId, orderId, status, totalAmount,
+currency를 포함합니다. 요청마다 membership을 확인하므로 권한 회수 후에는 같은 token도
+`403 FORBIDDEN`을 받습니다.
+
+| 입력 또는 조건 | HTTP 결과 |
+|---|---|
+| 인증 누락 또는 유효하지 않은 token | `401 UNAUTHORIZED` |
+| merchant가 없거나 비활성, 권한이 없거나 회수된 membership | `403 FORBIDDEN` |
+| 승인된 merchant의 조회 범위에 없는 주문·타 가맹점 주문·LEGACY 주문 | 동일한 `404 ORDER_NOT_FOUND` |
+| 변환할 수 없거나 범위를 넘는 path ID, 권한 확인 후 0 이하 orderId | 입력을 포함하지 않는 `400 BAD_REQUEST` |
+
+이 경로는 GET만 허용합니다. 주문 목록·쓰기·결제 실행은 후속 범위이며, OIDC에서
+기존 demo 주문 경로도 차단 상태를 유지합니다. 계약은 [OpenAPI](../openapi/openapi.yaml)를 참고합니다.
 
 ## Design Trade-off / 선택과 한계
 
@@ -38,6 +57,7 @@ native query에는 Hibernate restriction이 자동 적용되지 않으므로 sco
 - Unit: 정상 mapping, not-found와 fallback 없음, invalid ID 6개 입력 조합에서 repository 미호출.
 - PostgreSQL: 정상 snapshot/row 불변, cross-merchant·미존재 주문·미존재 merchant 동일 오류,
   LEGACY 제외, 교차 반복 조회 시 owner context 누출 없음, 조회 이후에도 legacy workflow의 TENANT 읽기/변경 차단.
+- OIDC HTTP: 인증 필수, VIEWER 조회, 타 가맹점 및 LEGACY 격리, 회수 후 거절, ID 오류 정제, 허용 메서드와 경로 범위.
 - 전체 unit/integration/Modulith 회귀와 Compose health, PR/main CI는 delivery 보고서에 실제 결과 기록.
 
 ## Remaining HB3 / 후속 단위
@@ -52,6 +72,6 @@ native query에는 Hibernate restriction이 자동 적용되지 않으므로 sco
 3. HB3d: versioned tenant outbox envelope와 row/payload owner 일치, scheduler/claim/recovery owner 경계.
 4. HB3e: 인증·membership을 연결한 HTTP vertical slice와 전체 tenant negative/replay/동시성 테스트.
 
-위 분할 중 c는 진행 중, d~e는 미구현입니다. HB4 IdP 선택/provisioning, HB5 금전 신뢰성,
+주문 상세는 HB3e의 가맹점 읽기 경계입니다. HB4 IdP 선택/provisioning, HB5 금전 신뢰성,
 HB6 채널/lease/운영, P1~P6 제품 모듈도 남습니다.
 [전체 남은 설계와 출시 조건](product-readiness-review.md)을 함께 참고합니다.

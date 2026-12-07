@@ -326,9 +326,85 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
                 """, Long.class, first.merchantId())).isOne();
     }
 
-    private long deadLetter(StoreView store) {
-        long order = orders.create(store.merchantId(), new CreateTenantOrderCommand(
+    @Test
+    void merchantOrderDetailUsesReadMembershipAndHidesForeignOrLegacyOrders() throws Exception {
+        StoreView first = store("FIRST");
+        StoreView second = store("SECOND");
+        var viewer = member(first, "actor-1", MembershipRole.VIEWER);
+        long firstOrder = tenantOrder(first);
+        long secondOrder = tenantOrder(second);
+        long legacyOrder = java.util.Objects.requireNonNull(jdbc.queryForObject("""
+                insert into orders (customer_id, total_amount, currency, status, created_at, updated_at)
+                values ('legacy-fixture', 10, 'KRW', 'CREATED', current_timestamp, current_timestamp)
+                returning id
+                """, Long.class));
+        String token = "Bearer " + FIXTURE.token();
+        String target = orderPath(first, firstOrder);
+
+        mvc.perform(get(target)).andExpect(status().isUnauthorized());
+        mvc.perform(get(target).header("Authorization", "Bearer invalid"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get(target).header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(jsonPath("$.data", org.hamcrest.Matchers.aMapWithSize(5)))
+                .andExpect(jsonPath("$.data.merchantId").value(first.merchantId()))
+                .andExpect(jsonPath("$.data.orderId").value(firstOrder))
+                .andExpect(jsonPath("$.data.status").value("CREATED"))
+                .andExpect(jsonPath("$.data.totalAmount").value(10.0))
+                .andExpect(jsonPath("$.data.currency").value("KRW"));
+        mvc.perform(get(orderPath(second, secondOrder)).header("Authorization", token))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        for (long orderId : new long[] {secondOrder, legacyOrder, Long.MAX_VALUE}) {
+            mvc.perform(get(orderPath(first, orderId)).header("Authorization", token))
+                    .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"));
+        }
+        viewer.revoke();
+        memberships.saveAndFlush(viewer);
+        mvc.perform(get(target).header("Authorization", token))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    void oidcAllowsOnlyExactMerchantOrderGetAndSanitizesInvalidIdentifiers() throws Exception {
+        StoreView store = store("FIRST");
+        member(store, "actor-1", MembershipRole.OPERATOR);
+        String token = "Bearer " + FIXTURE.token();
+        String target = orderPath(store, tenantOrder(store));
+        mvc.perform(get(target).header("Authorization", token)).andExpect(status().isOk());
+
+        for (var method : java.util.List.of(org.springframework.http.HttpMethod.HEAD,
+                org.springframework.http.HttpMethod.OPTIONS, org.springframework.http.HttpMethod.POST,
+                org.springframework.http.HttpMethod.PUT, org.springframework.http.HttpMethod.PATCH,
+                org.springframework.http.HttpMethod.DELETE)) {
+            mvc.perform(request(method, target).header("Authorization", token)).andExpect(status().isForbidden());
+        }
+        for (String path : java.util.List.of("/api/orders/1", target + "/extra",
+                "/api/merchants/" + store.merchantId() + "/orders")) {
+            mvc.perform(get(path).header("Authorization", token)).andExpect(status().isForbidden());
+        }
+        for (String path : java.util.List.of(orderPath(store, 0), orderPath(store, -1),
+                "/api/merchants/invalid-merchant/orders/1",
+                "/api/merchants/" + store.merchantId() + "/orders/invalid-order",
+                "/api/merchants/" + store.merchantId() + "/orders/9223372036854775808")) {
+            mvc.perform(get(path).header("Authorization", token))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+                    .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
+                    .andExpect(jsonPath("$.data").isEmpty());
+        }
+    }
+
+    private long tenantOrder(StoreView store) {
+        return orders.create(store.merchantId(), new CreateTenantOrderCommand(
                 store.id(), "fixture", BigDecimal.TEN, "KRW")).orderId();
+    }
+
+    private String orderPath(StoreView store, long orderId) {
+        return "/api/merchants/" + store.merchantId() + "/orders/" + orderId;
+    }
+
+    private long deadLetter(StoreView store) {
+        long order = tenantOrder(store);
         return java.util.Objects.requireNonNull(jdbc.queryForObject("""
                 insert into outbox_events (
                     ownership_mode, merchant_id, order_id, topic, event_type, payload, status,

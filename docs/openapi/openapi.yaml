@@ -8,7 +8,7 @@ info:
 
     Auth, Orders, and Admin Recovery paths are the implemented demo-mode APIs.
     They require APP_SECURITY_MODE=demo with a local/test profile. Default disabled
-    mode denies business access. OIDC mode exposes merchant-scoped store and settlement dead-letter reads
+    mode denies business access. OIDC mode exposes merchant-scoped store, order detail, and settlement dead-letter reads
     with READ membership and settlement dead-letter requeue with WRITE membership.
     Legacy Orders/Admin/Auth paths stay denied. No production IdP connection is claimed.
 
@@ -31,6 +31,8 @@ tags:
     description: Public health check endpoint.
   - name: Merchant Stores
     description: OIDC-only merchant-scoped read access with database membership authorization.
+  - name: Merchant Orders
+    description: OIDC-only merchant-scoped order detail read.
   - name: Merchant Settlement Recovery
     description: OIDC-only settlement dead-letter query and requeue.
 paths:
@@ -73,6 +75,48 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           description: Store is absent within the authorized merchant (STORE_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/merchants/{merchantId}/orders/{orderId}:
+    get:
+      tags:
+        - Merchant Orders
+      summary: Read an order within an authorized merchant
+      description: |
+        OIDC mode only. Requires a verified RS256 access token and active
+        VIEWER or OPERATOR READ membership for an ACTIVE merchant. The
+        response includes only the tenant order header. Unknown merchant or
+        absent/revoked membership returns 403. Missing, foreign, and LEGACY
+        orders within an authorized lookup return the same 404.
+      operationId: getMerchantOrder
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Order header scoped to the authorized merchant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseTenantOrderView'
+        '400':
+          description: Non-numeric or overflowing path identifier, or non-positive orderId after authorization.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Order absent within the authorized merchant (ORDER_NOT_FOUND).
           content:
             application/json:
               schema:
@@ -768,6 +812,22 @@ components:
                   outboxId: {type: integer, format: int64}
                   version: {type: integer, format: int64}
                   failureCode: {type: string, nullable: true}
+    ApiResponseTenantOrderView:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/TenantOrderView'
+    TenantOrderView:
+      type: object
+      required: [merchantId, orderId, status, totalAmount, currency]
+      properties:
+        merchantId: {type: integer, format: int64}
+        orderId: {type: integer, format: int64}
+        status: {type: string, example: CREATED}
+        totalAmount: {type: number, example: 12000}
+        currency: {type: string, example: KRW}
     ApiResponseStoreView:
       allOf:
         - $ref: '#/components/schemas/ApiResponseBase'
