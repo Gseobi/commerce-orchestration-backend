@@ -6,6 +6,13 @@
 
 Kafka 전송은 at-least-once를 전제로 합니다. 운영 배포에서는 브로커 ACL로 해당 토픽의 발행 권한을 relay에 제한해야 합니다. JSON 형식 오류는 재시도 대상에서 제외하고 DB 오류는 재시도합니다. 승인 verifier는 배포 환경에서 별도로 제공해야 합니다. 이 단계의 정산은 내부 요청 기록까지이며 지급과 대사는 후속 범위입니다.
 
+## 가맹점 알림 intent
+
+V13부터 새 `REQUESTED` 정산 행과 `READY` 알림 intent를 같은 트랜잭션에 저장합니다.
+알림 저장 실패 시 정산 저장도 롤백됩니다. 중복 전달이나 기존 정산 행의 재전달은
+새 알림을 만들지 않습니다. 전달 worker, 채널, 수신처는 후속 범위입니다.
+[가맹점 알림 설계](../productization/tenant-notification-delivery-design.md)를 참고하세요.
+
 ## Relay 복구
 
 Relay는 DB에서 이벤트를 선점하고 `PROCESSING` 상태 및 lease를 커밋한 뒤 Kafka를 호출합니다. lease에는 기존 outbox 버전을 사용합니다. DB 시각으로 lease가 만료되면 다른 worker가 새 버전으로 회수합니다. 이전 버전을 보유한 worker와 이미 만료된 worker의 완료 업데이트는 거부됩니다.
@@ -52,7 +59,7 @@ OIDC 모드에서 검증된 access token의 issuer/subject로 호출자를 식�
 ./scripts/demo-tenant-settlement.sh
 ```
 
-이 스크립트는 Java 21, Docker, Python 3이 필요합니다. Testcontainers가 빈 PostgreSQL과 Kafka를 시작하며 Flyway V1~V12를 적용합니다. 기존 Compose DB를 대상으로 실행하지 않습니다.
+이 스크립트는 Java 21, Docker, Python 3이 필요합니다. Testcontainers가 빈 PostgreSQL과 Kafka를 시작하며 Flyway V1~V13를 적용합니다. 기존 Compose DB를 대상으로 실행하지 않습니다.
 
 | 시나리오 | 기대 결과 |
 |---|---|

@@ -1,10 +1,10 @@
 # 가맹점 알림 쓰기·전달 설계
 
-[제품화 진행 현황](saas-progress.md)의 1B 산출물이다. 아래의 tenant 쓰기·전달 경계와 상태 전이는 후속 구현 설계다.
+[제품화 진행 현황](saas-progress.md)의 1B 산출물이다. V13은 알림 intent 쓰기 경계를 구현한다. 아래 worker·전달 경계와 상태 전이는 후속 구현 설계다.
 
 ## 기존 경계
 
-- `TenantNotificationStatusService`는 `notification_events`의 `TENANT` 행에서 가맹점·주문 범위의 최근 상태를 읽는다. tenant 알림 생성·발송은 구현되어 있지 않다.
+- `TenantNotificationStatusService`는 `notification_events`의 `TENANT` 행에서 가맹점·주문 범위의 최근 상태를 읽는다. 가맹점 정산 요청 생성 시 V13의 `READY` 알림 intent를 기록한다. tenant 알림 발송은 후속 범위다.
 - `NotificationApplication`과 `NotificationRetryProcessor`는 기존 LEGACY 흐름이다. 엔티티 조회는 `@SQLRestriction`으로 LEGACY 행을 제한하고, 재시도 선점 쿼리도 `ownership_mode = 'LEGACY'`를 명시한다. 기존 성공 경로는 주문 완료까지 호출한다.
 - V9는 tenant 소유권과 동일 가맹점·주문의 FK를 제공한다. [가맹점 정산 처리](../flows/tenant-settlement-request.md)는 결제 승인 Outbox 이후 Kafka로 `REQUESTED` 정산 행을 멱등 생성한다. 이 상태가 의미하는 범위는 내부 정산 요청 등록까지다.
 
@@ -24,6 +24,13 @@
 
 여러 채널이나 수신처에 fan-out할 때는 전송 대상 단위의 키를 별도로 정의한다. 초기 경로는 외부 계정을 연결하기 전에 fake delivery adapter로 검증한다.
 
+## V13 구현 범위
+
+새 정산 요청이 있어야 `SETTLEMENT_REQUESTED` intent를 한 건 추가한다. 기록에는 가맹점·주문·정산 ID와
+`tenant.settlement-requested.v1` 템플릿 키를 남긴다. 복합 FK가 가맹점·주문·정산의 일치를 검증하고,
+tenant 전용 유니크 인덱스가 논리 이벤트 중복을 차단한다. 기존 정산 행이나 LEGACY 알림을
+backfill하지 않는다. 채널과 수신처는 후속 전달 단계에서 결정한다.
+
 ## 전송과 재시도
 
 tenant worker의 저장소와 scheduler는 LEGACY processor에서 분리한다. 기존 구현의 조건부 선점, due time, backoff, retry 상한, 수동 확인 전환 패턴을 재사용한다. DB 시각을 기준으로 `READY` 또는 전송 시각이 지난 `RETRY_SCHEDULED` 행을 `PROCESSING`으로 선점하고 version·lease를 커밋한 뒤, 트랜잭션 밖에서 adapter를 호출한다. 완료 갱신은 가맹점, event ID, `PROCESSING` 상태, 선점 version, 유효한 lease를 함께 확인한다.
@@ -39,6 +46,6 @@ tenant worker의 저장소와 scheduler는 LEGACY processor에서 분리한다. 
 
 ## 후속 구현과 검증 기준
 
-1. **쓰기 경계**. 정산 원본과 가맹점·주문 일치, 병렬 중복 이벤트 한 건, 알림 적재 실패 시 정산 트랜잭션 롤백, 기존 정산 재전달 시 소급 생성 없음, LEGACY 읽기·재시도 회귀, Modulith 경계를 검증한다.
+1. **쓰기 경계 구현 완료**. 정산 원본과 가맹점·주문 일치, 병렬 중복 이벤트 한 건, 알림 적재 실패 시 정산 트랜잭션 롤백, 기존 정산 재전달 시 소급 생성 없음, LEGACY 읽기·재시도 회귀, Modulith 경계를 검증한다.
 2. **tenant worker와 fake adapter**. 경쟁 선점 한 건, lease 만료 후 stale 완료 거부, retry/backoff와 상한, 결과 불명확 시 무조건 재발송하지 않는 경로, 처리 후 주문·정산 상태 불변을 검증한다. 로그와 저장 데이터에서 수신처 원문과 provider 응답 본문이 배제되는지도 확인한다.
 3. **수신처 설정과 실제 첫 채널**. 가맹점별 설정·권한 회수, 실제 provider의 멱등·receipt·오류 계약 및 timeout을 검증한 뒤 별도 변경으로 진행한다. 운영자 재처리 HTTP와 다중 채널은 별도 후속 범위다.

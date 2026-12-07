@@ -263,6 +263,68 @@ class TenantSettlementLeaseIntegrationTest extends TestcontainersIntegrationSupp
                 """, String.class, event.merchantId(), event.orderId());
     }
 
+    @Test
+    void concurrentSettlementRequestsCreateOneIntent() throws Exception {
+        var event = prepareRequest();
+        var start = new CompletableFuture<Void>();
+        var first = start.thenRunAsync(() -> settlements.request(event.merchantId(), event.orderId()));
+        var second = start.thenRunAsync(() -> settlements.request(event.merchantId(), event.orderId()));
+        start.complete(null);
+        CompletableFuture.allOf(first, second).get(10, TimeUnit.SECONDS);
+
+        assertThat(jdbc.queryForObject("select count(*) from settlements", Long.class)).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from notification_events", Long.class)).isOne();
+
+        long settlementId = Objects.requireNonNull(jdbc.queryForObject("select id from settlements", Long.class));
+        var other = merchants.registerMerchant(new MerchantRegistrationCommand("OTHER", "Other", "UTC"));
+        long otherStore = merchants.registerStore(new StoreRegistrationCommand(other.id(), "STORE", "Store")).id();
+        long otherOrder = orders.create(other.id(), new CreateTenantOrderCommand(
+                otherStore, "fixture", BigDecimal.TEN, "KRW")).orderId();
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into notification_events (ownership_mode, merchant_id, order_id, source_settlement_id,
+                    event_type, template_key, status, created_at, updated_at)
+                values ('TENANT', ?, ?, ?, 'SETTLEMENT_REQUESTED', 'tenant.settlement-requested.v1',
+                    'READY', current_timestamp, current_timestamp)
+                """, other.id(), otherOrder, settlementId)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void failedIntentInsertRollsBackSettlementAndCanBeRetried() {
+        var event = prepareRequest();
+        jdbc.execute("""
+                alter table notification_events add constraint test_reject_settlement_intent
+                check (source_settlement_id is null)
+                """);
+        try {
+            assertThatThrownBy(() -> settlements.request(event.merchantId(), event.orderId()))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            assertThat(jdbc.queryForObject("select count(*) from settlements", Long.class)).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from notification_events", Long.class)).isZero();
+        } finally {
+            jdbc.execute("alter table notification_events drop constraint test_reject_settlement_intent");
+        }
+
+        settlements.request(event.merchantId(), event.orderId());
+        assertThat(jdbc.queryForObject("select count(*) from settlements", Long.class)).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from notification_events", Long.class)).isOne();
+    }
+
+    @Test
+    void replayOfExistingSettlementDoesNotCreateHistoricalIntent() {
+        var event = prepareRequest();
+        jdbc.update("""
+                insert into settlements (ownership_mode, merchant_id, order_id, source_outbox_id,
+                    status, created_at, updated_at)
+                select 'TENANT', merchant_id, order_id, id, 'REQUESTED', current_timestamp, current_timestamp
+                from outbox_events where merchant_id = ? and order_id = ?
+                """, event.merchantId(), event.orderId());
+
+        settlements.request(event.merchantId(), event.orderId());
+
+        assertThat(jdbc.queryForObject("select count(*) from settlements", Long.class)).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from notification_events", Long.class)).isZero();
+    }
+
     private TenantSettlementEvent prepareRequest() {
         long merchant = merchants.registerMerchant(new MerchantRegistrationCommand("LEASE", "Lease", "UTC")).id();
         long storeId = merchants.registerStore(new StoreRegistrationCommand(merchant, "STORE", "Store")).id();
