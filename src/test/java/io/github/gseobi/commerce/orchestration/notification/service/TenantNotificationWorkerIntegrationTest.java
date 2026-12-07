@@ -6,6 +6,7 @@ import io.github.gseobi.commerce.orchestration.integration.TestcontainersIntegra
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantApplication;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantRegistrationCommand;
 import io.github.gseobi.commerce.orchestration.merchant.api.StoreRegistrationCommand;
+import io.github.gseobi.commerce.orchestration.notification.api.TenantNotificationRecipientBindings;
 import io.github.gseobi.commerce.orchestration.notification.api.TenantNotificationTransport;
 import io.github.gseobi.commerce.orchestration.notification.api.TenantNotificationTransport.Delivery;
 import io.github.gseobi.commerce.orchestration.notification.api.TenantNotificationTransport.Outcome;
@@ -18,6 +19,7 @@ import io.github.gseobi.commerce.orchestration.settlement.api.TenantSettlementRe
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
@@ -35,7 +37,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 @SpringBootTest
 class TenantNotificationWorkerIntegrationTest extends TestcontainersIntegrationSupport {
 
+    private static final UUID RECIPIENT = UUID.fromString("7f44a06b-e5f8-4f56-ac65-b99f636ec662");
+
     @Autowired private TenantNotificationWorker worker;
+    @Autowired private TenantNotificationRecipientBindings recipients;
     @Autowired private TenantNotificationDeliveryStore store;
     @Autowired private TenantSettlementOutbox outbox;
     @Autowired private TenantSettlementRequests settlements;
@@ -76,6 +81,8 @@ class TenantNotificationWorkerIntegrationTest extends TestcontainersIntegrationS
             assertThat(request.merchantId()).isEqualTo(event.merchantId());
             assertThat(request.orderId()).isEqualTo(event.orderId());
             assertThat(request.templateKey()).isEqualTo("tenant.settlement-requested.v1");
+            assertThat(request.recipientReference()).isEqualTo(RECIPIENT);
+            assertThat(pinnedRecipient()).isEqualTo(RECIPIENT);
             assertThat(worker.processNext(unexpectedDispatch())).isFalse();
             assertThat(intentStatus()).isEqualTo("PROCESSING");
         } finally {
@@ -99,6 +106,7 @@ class TenantNotificationWorkerIntegrationTest extends TestcontainersIntegrationS
         prepareIntent();
         List<String> keys = new ArrayList<>();
         TenantNotificationTransport fake = request -> {
+            assertThat(request.recipientReference()).isEqualTo(RECIPIENT);
             keys.add(request.requestKey());
             return Outcome.RETRYABLE_NOT_ACCEPTED;
         };
@@ -130,6 +138,7 @@ class TenantNotificationWorkerIntegrationTest extends TestcontainersIntegrationS
         jdbc.update("update notification_events set lease_until = current_timestamp where id = ?",
                 claimed.request().notificationId());
 
+        assertThat(store.canDispatch(claimed)).isFalse();
         assertThat(store.complete(claimed, NotificationEventStatus.SENT, null, 0, null)).isFalse();
         assertThat(store.expireClaims(20)).isOne();
         assertThat(store.complete(claimed, NotificationEventStatus.SENT, null, 0, null)).isFalse();
@@ -150,7 +159,69 @@ class TenantNotificationWorkerIntegrationTest extends TestcontainersIntegrationS
         assertThat(worker.processNext(unexpectedDispatch())).isFalse();
     }
 
+    @Test
+    void ignoresAnotherMerchantBindingWhenRecipientIsMissing() {
+        prepareIntentWithoutRecipient();
+        long otherMerchant = merchants.registerMerchant(new MerchantRegistrationCommand("OTHER", "Other", "UTC")).id();
+        assertThat(recipients.bind(otherMerchant, RECIPIENT)).isTrue();
+
+        assertThat(worker.processNext(unexpectedDispatch())).isTrue();
+        assertThat(intentStatus()).isEqualTo("MANUAL_INTERVENTION_REQUIRED");
+        assertThat(failureCode()).isEqualTo("DELIVERY_RECIPIENT_MISSING");
+        assertThat(pinnedRecipient()).isNull();
+    }
+
+    @Test
+    void retryAfterRevocationDoesNotRouteToTheReplacement() {
+        var event = prepareIntent();
+        assertThat(worker.processNext(request -> {
+            assertThat(request.recipientReference()).isEqualTo(RECIPIENT);
+            return Outcome.RETRYABLE_NOT_ACCEPTED;
+        })).isTrue();
+        assertThat(pinnedRecipient()).isEqualTo(RECIPIENT);
+
+        assertThat(recipients.revoke(event.merchantId(), RECIPIENT)).isTrue();
+        assertThat(recipients.bind(event.merchantId(), UUID.randomUUID())).isTrue();
+        makeRetryDue();
+
+        assertThat(worker.processNext(unexpectedDispatch())).isTrue();
+        assertThat(intentStatus()).isEqualTo("MANUAL_INTERVENTION_REQUIRED");
+        assertThat(failureCode()).isEqualTo("DELIVERY_RECIPIENT_INACTIVE");
+        assertThat(pinnedRecipient()).isEqualTo(RECIPIENT);
+    }
+
+    @Test
+    void suspendedMerchantDoesNotDispatchAnActiveRecipient() {
+        var event = prepareIntent();
+        jdbc.update("update merchants set status = 'SUSPENDED' where id = ?", event.merchantId());
+
+        assertThat(worker.processNext(unexpectedDispatch())).isTrue();
+        assertThat(intentStatus()).isEqualTo("MANUAL_INTERVENTION_REQUIRED");
+        assertThat(failureCode()).isEqualTo("DELIVERY_RECIPIENT_INACTIVE");
+        assertThat(pinnedRecipient()).isEqualTo(RECIPIENT);
+    }
+
+    @Test
+    void unpinnedRetryFromBeforeMigrationGoesToManualReview() {
+        prepareIntent();
+        jdbc.update("""
+                update notification_events
+                set status = 'RETRY_SCHEDULED', retry_count = 1, next_attempt_at = current_timestamp
+                """);
+
+        assertThat(worker.processNext(unexpectedDispatch())).isTrue();
+        assertThat(intentStatus()).isEqualTo("MANUAL_INTERVENTION_REQUIRED");
+        assertThat(failureCode()).isEqualTo("DELIVERY_RECIPIENT_MISSING");
+        assertThat(pinnedRecipient()).isNull();
+    }
+
     private TenantSettlementEvent prepareIntent() {
+        var event = prepareIntentWithoutRecipient();
+        assertThat(recipients.bind(event.merchantId(), RECIPIENT)).isTrue();
+        return event;
+    }
+
+    private TenantSettlementEvent prepareIntentWithoutRecipient() {
         long merchantId = merchants.registerMerchant(new MerchantRegistrationCommand("DELIVERY", "Delivery", "UTC")).id();
         long storeId = merchants.registerStore(new StoreRegistrationCommand(merchantId, "STORE", "Store")).id();
         long orderId = orders.create(merchantId, new CreateTenantOrderCommand(storeId, "fixture",
@@ -178,6 +249,12 @@ class TenantNotificationWorkerIntegrationTest extends TestcontainersIntegrationS
         return jdbc.queryForObject("""
                 select failure_code from notification_events where source_settlement_id is not null
                 """, String.class);
+    }
+
+    private UUID pinnedRecipient() {
+        return jdbc.queryForObject("""
+                select recipient_reference from notification_events where source_settlement_id is not null
+                """, UUID.class);
     }
 
     private TenantNotificationTransport unexpectedDispatch() {

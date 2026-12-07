@@ -28,6 +28,18 @@ class TenantNotificationWorker {
         }
 
         Claim claim = pending.orElseThrow();
+        var request = claim.request();
+        if (request.recipientReference() == null) {
+            store.complete(claim, NotificationEventStatus.MANUAL_INTERVENTION_REQUIRED,
+                    "DELIVERY_RECIPIENT_MISSING", claim.retryCount(), null);
+            return true;
+        }
+        if (!store.canDispatch(claim)) {
+            store.complete(claim, NotificationEventStatus.MANUAL_INTERVENTION_REQUIRED,
+                    "DELIVERY_RECIPIENT_INACTIVE", claim.retryCount(), null);
+            return true;
+        }
+
         Outcome outcome = send(transport, claim);
         switch (outcome) {
             case ACCEPTED -> store.complete(claim, NotificationEventStatus.SENT, null, claim.retryCount(), null);

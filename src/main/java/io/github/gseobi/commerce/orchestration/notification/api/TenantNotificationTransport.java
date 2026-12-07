@@ -1,12 +1,14 @@
 package io.github.gseobi.commerce.orchestration.notification.api;
 
-/** Tenant delivery adapters resolve a recipient within the supplied merchant scope. */
+import java.util.UUID;
+
+/** Tenant delivery adapters resolve the exact supplied recipient reference within the merchant scope. */
 public interface TenantNotificationTransport {
 
     Outcome send(Delivery request);
 
     record Delivery(long merchantId, long notificationId, long orderId, long settlementId,
-            String templateKey, String requestKey) {
+            String templateKey, String requestKey, UUID recipientReference) {
     }
 
     enum Outcome {

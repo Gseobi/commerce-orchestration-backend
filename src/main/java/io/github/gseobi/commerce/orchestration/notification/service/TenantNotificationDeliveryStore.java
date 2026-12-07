@@ -4,6 +4,7 @@ import io.github.gseobi.commerce.orchestration.notification.api.TenantNotificati
 import io.github.gseobi.commerce.orchestration.notification.entity.NotificationEventStatus;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -40,18 +41,46 @@ class TenantNotificationDeliveryStore {
                 )
                 update notification_events event set status = 'PROCESSING', version = version + 1,
                     lease_until = current_timestamp + (? * interval '1 millisecond'),
+                    recipient_reference = case
+                        when event.status = 'READY' and event.recipient_reference is null then (
+                            select binding.recipient_reference
+                            from tenant_notification_recipient_bindings binding
+                            where binding.merchant_id = event.merchant_id and binding.revoked_at is null
+                        )
+                        else event.recipient_reference
+                    end,
                     last_attempt_at = current_timestamp, updated_at = current_timestamp
                 from candidate where event.id = candidate.id
                 returning event.id, event.merchant_id, event.order_id, event.source_settlement_id,
-                    event.template_key, event.version, event.retry_count
+                    event.template_key, event.recipient_reference, event.version, event.retry_count
                 """.formatted(INTENT_SCOPE), (rs, row) -> {
                     long id = rs.getLong("id");
                     long merchantId = rs.getLong("merchant_id");
                     return new Claim(new Delivery(merchantId, id, rs.getLong("order_id"),
                             rs.getLong("source_settlement_id"), rs.getString("template_key"),
-                            "tenant-settlement-notification:%d:%d".formatted(merchantId, id)),
+                            "tenant-settlement-notification:%d:%d".formatted(merchantId, id),
+                            rs.getObject("recipient_reference", UUID.class)),
                             rs.getLong("version"), rs.getInt("retry_count"));
                 }, leaseMillis).stream().findFirst();
+    }
+
+    public boolean canDispatch(Claim claim) {
+        Delivery request = claim.request();
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists (
+                    select 1 from notification_events
+                    where id = ? and merchant_id = ? and %s and status = 'PROCESSING'
+                      and version = ? and lease_until > clock_timestamp() and recipient_reference = ?
+                      and exists (
+                          select 1 from tenant_notification_recipient_bindings binding
+                          join merchants merchant on merchant.id = binding.merchant_id
+                          where binding.merchant_id = notification_events.merchant_id
+                            and binding.recipient_reference = notification_events.recipient_reference
+                            and binding.revoked_at is null and merchant.status = 'ACTIVE'
+                      )
+                )
+                """.formatted(INTENT_SCOPE), Boolean.class, request.notificationId(), request.merchantId(),
+                claim.version(), request.recipientReference()));
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
