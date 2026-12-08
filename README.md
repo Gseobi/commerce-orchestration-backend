@@ -8,7 +8,7 @@ Spring Boot 기반 commerce orchestration backend입니다.
 
 이 레포는 포트폴리오의 orchestration 기반을 소규모 사업자용 제품으로 확장하고 있습니다.
 현재는 P0 foundation 진행 중이며 재고·실제 PG·배송 기능이나 실서비스 출시가 완료된 상태는 아닙니다.
-[현재 구현 기준선](/docs/project-status.md)과 [제품화 Roadmap](/docs/productization/README.md)을 먼저 확인합니다.
+[현재 구현 기준선](/docs/project-status.md)과 [제품화 Roadmap](/docs/productization/README.md), [SaaS 진척도와 검증 현황](/docs/productization/saas-progress.md)을 먼저 확인합니다.
 
 ## 현재 구현 범위
 
