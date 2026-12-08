@@ -2,6 +2,8 @@
 
 ## Latest Baseline / 최신 기준
 
+V27 재고 부족 감지의 최신 전체 build/test 결과는 [V27 검증 보고서](verification/tenant-stock-shortage-test-report.md)에서 확인합니다.
+
 현재 구현 상태는 [Project Status](project-status.md), V26의 전체 회귀·복원 결과는
 [V26 회귀 검증 보고서](verification/v26-regression-test-report.md), 과거 Docker 대기 항목의
 최신 main 재실행은 [Docker 후속 검증](verification/docker-backlog-test-report.md)에서 확인합니다.

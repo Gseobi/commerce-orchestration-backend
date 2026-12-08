@@ -1,13 +1,13 @@
 # Project Status / 현재 구현 기준선
 
-- 구현 기준: V19 요청 키 기반 가맹점 주문 생성 및 주문 상세 HTTP
+- 구현 기준: V27 내부 재고 부족 임계치·감지 이력. 공개 HTTP 범위는 OpenAPI를 따릅니다.
 - 제품화 단계: `P0 In Progress`. 실서비스 출시 완료가 아닙니다.
 
 ## Implemented / 구현된 범위
 
 | 영역 | 현재 구현 | 아직 없는 범위 |
 |---|---|---|
-| 주문 이후 흐름 | payment/settlement/notification/outbox 상태 전이, 보상, retry/dead-letter, admin recovery | 상품/SKU/주문 라인, 실제 PG 환불·callback·confirmation |
+| 주문 이후 흐름 | payment/settlement/notification/outbox 상태 전이, 보상, retry/dead-letter, admin recovery | 실제 PG 환불·callback·confirmation |
 | Merchant foundation | merchant/store, timezone, 기본 수동 복구 정책 snapshot, V7 | 영업 시간·휴일·사업자별 자동 복구 정책 |
 | Membership | V8, VIEWER READ / OPERATOR READ·WRITE, revoke/정지 차단, V18 내부 OPERATOR 초기 등록·회수·감사 | 가입·초대·공개 membership 관리 API |
 | OIDC security | RS256, 고정 JWKS, issuer/audience/claim/typ 검증, canonical actorId | 실제 IdP 연결, 로그인 UI/client, 즉시 token revoke |
@@ -15,7 +15,7 @@
 | 가맹점 정산 요청 | 승인·감사·outbox 원자 저장, Kafka 발행, `REQUESTED` 멱등 기록, relay lease 회수, DLQ 조회·재등록 HTTP, 운영자 권한 확인 및 성공 감사, V13 알림 intent | 지급·대사 |
 | 가맹점 알림·credential | V14 전용 worker, V15 수신처 참조, V16 provider credential 참조, V17 발송 대상 고정·활성 재확인 | 실제 발송 채널·수신처 주소 해석, 비밀 저장소 연동 |
 | 운영 | Micrometer counter, structured log, audit, SQL/runbook, Testcontainers | dashboard/alert rule, legacy outbox 및 알림의 stale PROCESSING 자동 회수 |
-| 제품 모듈 | 위 기반만 구현 | catalog/inventory, 실제 알림 채널, shipping/tracking, 비용/SLO 검증 |
+| 상품·재고 | 내부 상품/SKU·주문 라인 가격 snapshot, V26 예약·확정·해제·이동 이력, V27 스토어/SKU별 부족 임계치·하향 통과 이력 | 공개 catalog/라인 주문/재고 HTTP, 상품 옵션, 실제 부족 알림·채널, shipping/tracking, 비용/SLO 검증 |
 
 `Verified`는 해당 테스트 시나리오가 통과했다는 의미입니다. 실제 provider 운영,
 전체 multi-tenant API 격리, 장애 없는 운영이나 무취약성을 보장하지 않습니다.
@@ -60,6 +60,10 @@ docker compose ps
 capability 근거는 [Verification Matrix](verification-matrix.md)에서 확인합니다.
 
 ## Next Unit / 다음 개발 단위
+
+V27은 [내부 부족 감지](productization/tenant-stock-shortage.md)까지 연결했습니다.
+다음 재고 단위는 감지 이력의 전달·운영 노출 계약이며, 실제 채널과 공개 API는 별도로 검증합니다.
+아래 HB 기록은 기존 보강 흐름의 설명이며 상품·재고 구현 범위는 위 표를 따릅니다.
 
 읽기 전용 merchant-scoped store HTTP slice와 membership adapter를 구현했습니다.
 신규 기능 이전에 [SaaS Hardening](productization/saas-hardening-plan.md)을 우선합니다.

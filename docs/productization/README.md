@@ -31,6 +31,7 @@
 - metrics, structured logs, audit 기록
 - Spring Modulith 경계 검증
 - PostgreSQL, Kafka, Testcontainers 기반 통합 테스트 구조
+- V23~V27 내부 상품·주문 라인·재고 예약/이동 및 부족 임계치·감지 이력 (실제 발송 제외)
 - merchant/store core model, timezone, 기본 수동 복구 정책 snapshot
 - merchant-scoped store repository query와 cross-tenant 조회 차단
 - merchant membership의 VIEWER/OPERATOR 권한 확인 및 revoke/정지 사업자 접근 차단
@@ -44,8 +45,8 @@
 ### Not implemented
 
 - 이미 공개된 OIDC 경로의 범위를 넘어서는 테넌트 HTTP와 외부 시스템 연결
-- 상품, 옵션, SKU, 주문 라인
-- 재고 원장, 예약, 차감, 해제, 부족 알림
+- 상품 옵션과 공개 catalog/재고 운영 HTTP
+- 재고 보정·자동 예약 만료와 실제 부족 알림 발송
 - 실제 PG credential 관리와 provider별 production adapter
 - 실제 환불/부분 환불과 provider callback 처리
 - 사업자별 영업 시간과 복구 정책
@@ -120,7 +121,11 @@ Exit criteria:
 
 ### P1 - Catalog, order line, inventory
 
-Status: `Planned`
+Status: `In Progress`
+
+내부 상품·SKU/주문 가격 스냅샷, V26 예약·확정·해제,
+[V27 부족 임계치와 감지 이력](tenant-stock-shortage.md)을 구현했습니다.
+공개 운영 HTTP, 옵션, 실제 부족 알림 발송은 후속 범위입니다.
 
 1. product, option, SKU, 판매 상태
 2. order line과 주문 시점 가격 snapshot
