@@ -1,5 +1,8 @@
 # V20 로컬 Docker 회귀 검증
 
+> 이 계획의 전체 회귀·V19→V20·백업 복원은 [V26 PC 실행 결과](v26-regression-test-report.md)에서 완료했습니다.
+> 더 오래된 V14 업그레이드 계획과 최신 main 후속 실행은 [Docker 후속 검증](docker-backlog-test-report.md)에서 확인합니다.
+
 PR #43이 병합된 `main`의 `b0d7f53` 이후를 대상으로 합니다. 아래 절차는 실행 계획입니다.
 실제 결과에는 테스트 대상 커밋과 통과·실패·건너뜀을 기록합니다.
 
