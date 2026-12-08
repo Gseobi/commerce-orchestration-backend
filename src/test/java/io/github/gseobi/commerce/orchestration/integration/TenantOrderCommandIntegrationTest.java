@@ -3,16 +3,21 @@ package io.github.gseobi.commerce.orchestration.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.gseobi.commerce.orchestration.catalog.api.TenantCatalogApplication;
 import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
 import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantApplication;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantRegistrationCommand;
 import io.github.gseobi.commerce.orchestration.merchant.api.StoreRegistrationCommand;
+import io.github.gseobi.commerce.orchestration.order.api.CreateTenantLineOrderCommand;
+import io.github.gseobi.commerce.orchestration.order.api.CreateTenantLineOrderCommand.Item;
 import io.github.gseobi.commerce.orchestration.order.api.CreateTenantOrderCommand;
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderCommands;
+import io.github.gseobi.commerce.orchestration.order.api.TenantOrderPaymentClaim;
 import io.github.gseobi.commerce.orchestration.order.repository.OrderRepository;
 import java.math.BigDecimal;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -35,6 +40,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport {
 
     @Autowired private TenantOrderCommands commands;
+    @Autowired private TenantOrderPaymentClaim paymentClaim;
+    @Autowired private TenantCatalogApplication catalog;
     @Autowired private MerchantApplication merchants;
     @Autowired private OrderRepository legacyOrders;
     @Autowired private JdbcTemplate jdbc;
@@ -111,6 +118,113 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
         assertThat(jdbc.queryForObject("select count(*) from orders", Long.class)).isZero();
         var changed = new CreateTenantOrderCommand(store, command(store).customerId(), BigDecimal.TEN, "KRW");
         assertThat(commands.createIdempotently(merchant, key, changed).totalAmount()).isEqualByComparingTo("10.00");
+    }
+
+    @Test
+    void lineOrderUsesCatalogPricesAndReplaysOriginalSnapshotsWhenOffersChange() {
+        long merchant = merchant("A"), store = store(merchant);
+        long first = sku(merchant, "SKU-A", "10.20", "KRW");
+        long second = sku(merchant, "SKU-B", "4.00", "KRW");
+        UUID key = UUID.randomUUID();
+        var order = commands.createLineOrder(merchant, key,
+                lineCommand(store, new Item(second, 2), new Item(first, 1), new Item(first, 2)));
+
+        assertThat(order.order().totalAmount()).isEqualByComparingTo("38.60");
+        assertThat(order.order().currency()).isEqualTo("KRW");
+        assertThat(order.lines()).hasSize(2);
+        assertThat(order.lines().getFirst().skuId()).isEqualTo(first);
+        assertThat(order.lines().getFirst().quantity()).isEqualTo(3);
+        assertThat(order.lines().getFirst().unitPrice()).isEqualByComparingTo("10.20");
+        assertThat(order.lines().getFirst().productName()).isEqualTo("Product SKU-A");
+        assertThat(jdbc.queryForObject("select count(*) from tenant_order_lines", Long.class)).isEqualTo(2L);
+
+        catalog.updateSkuOffer(merchant, first, new BigDecimal("99.00"), "USD", false);
+        assertThat(commands.createLineOrder(merchant, key, lineCommand(store, new Item(first, 3), new Item(second, 2))))
+                .isEqualTo(order);
+        assertError(() -> commands.createLineOrder(merchant, key, lineCommand(store, new Item(first, 2))),
+                ErrorCode.ORDER_CREATION_REQUEST_CONFLICT);
+        assertThatThrownBy(() -> jdbc.update("""
+                update tenant_order_lines set quantity = 9 where merchant_id = ? and order_id = ?
+                """, merchant, order.order().orderId())).isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events", Long.class)).isZero();
+    }
+
+    @Test
+    void rejectsUsingOneRequestKeyAcrossHeaderAndLineOrdersInBothDirections() {
+        long merchant = merchant("A"), store = store(merchant);
+        long sku = sku(merchant, "SKU-1", "10.25", "KRW");
+        UUID headerKey = UUID.randomUUID();
+        UUID lineKey = UUID.randomUUID();
+        commands.createIdempotently(merchant, headerKey, command(store));
+        commands.createLineOrder(merchant, lineKey, lineCommand(store, new Item(sku, 1)));
+
+        assertError(() -> commands.createLineOrder(merchant, headerKey, lineCommand(store, new Item(sku, 1))),
+                ErrorCode.ORDER_CREATION_REQUEST_CONFLICT);
+        assertError(() -> commands.createIdempotently(merchant, lineKey, command(store)),
+                ErrorCode.ORDER_CREATION_REQUEST_CONFLICT);
+        assertThat(jdbc.queryForObject("select count(*) from orders", Long.class)).isEqualTo(2L);
+    }
+
+    @Test
+    void concurrentLineOrdersReplayOneResultAndRollbackDoesNotConsumeTheKey() throws Exception {
+        long merchant = merchant("A"), store = store(merchant);
+        long sku = sku(merchant, "SKU-1", "2.50", "KRW");
+        UUID key = UUID.randomUUID();
+        var command = lineCommand(store, new Item(sku, 2));
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            commands.createLineOrder(merchant, key, command);
+            tx.setRollbackOnly();
+        });
+        assertThat(jdbc.queryForObject("select count(*) from orders", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from tenant_order_lines", Long.class)).isZero();
+
+        var start = new CompletableFuture<Void>();
+        var first = start.thenApplyAsync(ignored -> commands.createLineOrder(merchant, key, command));
+        var second = start.thenApplyAsync(ignored -> commands.createLineOrder(merchant, key, command));
+        start.complete(null);
+
+        assertThat(second.get(10, TimeUnit.SECONDS)).isEqualTo(first.get(10, TimeUnit.SECONDS));
+        assertThat(jdbc.queryForObject("select count(*) from orders", Long.class)).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from tenant_order_lines", Long.class)).isOne();
+    }
+
+    @Test
+    void rejectsForeignSkuMixedCurrencyAndOverflowWithoutWritingOrders() {
+        long merchant = merchant("A"), store = store(merchant);
+        long other = merchant("B");
+        long own = sku(merchant, "SKU-A", "5.00", "KRW");
+        long foreign = sku(other, "SKU-B", "5.00", "KRW");
+        long differentCurrency = sku(merchant, "SKU-C", "5.00", "USD");
+        long expensive = sku(merchant, "SKU-D", "9999999999999999.99", "KRW");
+        UUID key = UUID.randomUUID();
+
+        assertError(() -> commands.createLineOrder(merchant, key, lineCommand(store, new Item(foreign, 1))),
+                ErrorCode.BAD_REQUEST);
+        assertThatThrownBy(() -> commands.createLineOrder(merchant, key,
+                lineCommand(store, new Item(own, 1), new Item(differentCurrency, 1))))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("Order lines must share one currency.");
+        assertThatThrownBy(() -> commands.createLineOrder(merchant, key,
+                lineCommand(store, new Item(own, Integer.MAX_VALUE), new Item(own, 1))))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("Order line quantity overflow.");
+        assertThatThrownBy(() -> commands.createLineOrder(merchant, key, lineCommand(store, new Item(expensive, 2))))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("numeric(18,2)");
+        assertThat(jdbc.queryForObject("select count(*) from orders", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from tenant_order_lines", Long.class)).isZero();
+    }
+
+    @Test
+    void lineOrdersCanBeCancelledButCannotEnterPaymentBeforeInventoryIntegration() {
+        long merchant = merchant("A"), store = store(merchant);
+        long sku = sku(merchant, "SKU-A", "5.00", "KRW");
+        UUID key = UUID.randomUUID();
+        var command = lineCommand(store, new Item(sku, 2));
+        long orderId = commands.createLineOrder(merchant, key, command).order().orderId();
+
+        assertError(() -> new TransactionTemplate(transactionManager).executeWithoutResult(
+                tx -> paymentClaim.claimPayment(merchant, orderId)), ErrorCode.INVALID_ORDER_STATE);
+        assertThat(commands.createLineOrder(merchant, key, command).order().status()).isEqualTo("CREATED");
+        assertThat(commands.cancelCreated(merchant, orderId).status()).isEqualTo("CANCELLED");
+        assertThat(commands.createLineOrder(merchant, key, command).order().status()).isEqualTo("CANCELLED");
     }
 
     @Test
@@ -263,6 +377,15 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
 
     private long store(long merchant) {
         return merchants.registerStore(new StoreRegistrationCommand(merchant, "STORE", "Store")).id();
+    }
+
+    private long sku(long merchant, String code, String price, String currency) {
+        long product = catalog.registerProduct(merchant, "Product " + code);
+        return catalog.registerSku(merchant, product, code, new BigDecimal(price), currency);
+    }
+
+    private CreateTenantLineOrderCommand lineCommand(long store, Item... items) {
+        return new CreateTenantLineOrderCommand(store, "test-customer", List.of(items));
     }
 
     private CreateTenantOrderCommand command(long store) {

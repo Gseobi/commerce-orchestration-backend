@@ -1,8 +1,10 @@
 package io.github.gseobi.commerce.orchestration.order.repository;
 
 import io.github.gseobi.commerce.orchestration.order.api.CreateTenantOrderCommand;
+import io.github.gseobi.commerce.orchestration.order.api.TenantLineOrderView.LineSnapshot;
 import java.math.BigDecimal;
 import java.sql.Types;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -47,10 +49,14 @@ public class TenantOrderWriteRepository {
     public Optional<CreationMatch> findCreationRequest(long merchantId, UUID requestId,
             CreateTenantOrderCommand command) {
         return jdbc.sql("""
-                select id, (store_id = :storeId and customer_id = :customerId
-                    and total_amount = :amount and currency = :currency) as same_input
-                from orders
-                where ownership_mode = 'TENANT' and merchant_id = :merchantId and creation_request_id = :requestId
+                select o.id, (o.store_id = :storeId and o.customer_id = :customerId
+                    and o.total_amount = :amount and o.currency = :currency
+                    and not exists (
+                        select 1 from tenant_order_lines line
+                        where line.merchant_id = o.merchant_id and line.order_id = o.id
+                    )) as same_input
+                from orders o
+                where o.ownership_mode = 'TENANT' and o.merchant_id = :merchantId and o.creation_request_id = :requestId
                 """)
                 .param("merchantId", merchantId)
                 .param("requestId", requestId)
@@ -60,6 +66,53 @@ public class TenantOrderWriteRepository {
                 .param("currency", command.currency())
                 .query((row, index) -> new CreationMatch(row.getLong("id"), row.getBoolean("same_input")))
                 .optional();
+    }
+
+    public Optional<CreationMatch> findLineCreationRequest(long merchantId, UUID requestId, long storeId,
+            String customerId) {
+        return jdbc.sql("""
+                select id, (store_id = :storeId and customer_id = :customerId) as same_input
+                from orders
+                where ownership_mode = 'TENANT' and merchant_id = :merchantId and creation_request_id = :requestId
+                """)
+                .param("merchantId", merchantId)
+                .param("requestId", requestId)
+                .param("storeId", storeId)
+                .param("customerId", customerId)
+                .query((row, index) -> new CreationMatch(row.getLong("id"), row.getBoolean("same_input")))
+                .optional();
+    }
+
+    public void insertLine(long merchantId, long orderId, LineSnapshot line) {
+        jdbc.sql("""
+                insert into tenant_order_lines (merchant_id, order_id, sku_id, sku_code, product_name,
+                    quantity, unit_price, currency)
+                values (:merchantId, :orderId, :skuId, :skuCode, :productName, :quantity, :unitPrice, :currency)
+                """)
+                .param("merchantId", merchantId)
+                .param("orderId", orderId)
+                .param("skuId", line.skuId())
+                .param("skuCode", line.skuCode())
+                .param("productName", line.productName())
+                .param("quantity", line.quantity())
+                .param("unitPrice", line.unitPrice())
+                .param("currency", line.currency())
+                .update();
+    }
+
+    public List<LineSnapshot> findLines(long merchantId, long orderId) {
+        return jdbc.sql("""
+                select sku_id, sku_code, product_name, quantity, unit_price, currency
+                from tenant_order_lines
+                where merchant_id = :merchantId and order_id = :orderId
+                order by sku_id
+                """)
+                .param("merchantId", merchantId)
+                .param("orderId", orderId)
+                .query((row, index) -> new LineSnapshot(row.getLong("sku_id"), row.getString("sku_code"),
+                        row.getString("product_name"), row.getInt("quantity"),
+                        row.getBigDecimal("unit_price"), row.getString("currency")))
+                .list();
     }
 
     public record CreationMatch(long orderId, boolean sameInput) {
@@ -81,6 +134,10 @@ public class TenantOrderWriteRepository {
                 update orders set status = 'PAYMENT_PENDING', updated_at = statement_timestamp()
                 where ownership_mode = 'TENANT' and merchant_id = :merchantId and id = :orderId
                     and store_id is not null and status = 'CREATED'
+                    and not exists (
+                        select 1 from tenant_order_lines line
+                        where line.merchant_id = orders.merchant_id and line.order_id = orders.id
+                    )
                 """)
                 .param("merchantId", merchantId)
                 .param("orderId", orderId)
@@ -93,6 +150,10 @@ public class TenantOrderWriteRepository {
                 where ownership_mode = 'TENANT' and merchant_id = :merchantId and id = :orderId
                     and store_id is not null and status = 'PAYMENT_PENDING'
                     and total_amount = :amount and currency = :currency
+                    and not exists (
+                        select 1 from tenant_order_lines line
+                        where line.merchant_id = orders.merchant_id and line.order_id = orders.id
+                    )
                 """)
                 .param("merchantId", merchantId)
                 .param("orderId", orderId)

@@ -14,10 +14,10 @@ class ScopeTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(classify(["README.md", path])["mode"], "full")
 
-    def test_catalog_uses_only_its_integration_suite(self):
+    def test_catalog_includes_its_integration_suite(self):
         plan = classify([str(MAIN / "catalog/service/TenantCatalogService.java")])
-        self.assertEqual(plan["modules"], ["catalog"])
-        self.assertEqual(plan["integrationTest"], [f"{PACKAGE}.integration.TenantCatalogSkuIntegrationTest"])
+        self.assertIn("catalog", plan["modules"])
+        self.assertIn(f"{PACKAGE}.integration.TenantCatalogSkuIntegrationTest", plan["integrationTest"])
         self.assertIn(f"{PACKAGE}.architecture.ModulithArchitectureTest", plan["test"])
 
     def test_payment_includes_dependents_but_excludes_catalog(self):
@@ -26,6 +26,11 @@ class ScopeTests(unittest.TestCase):
         self.assertNotIn("catalog", plan["modules"])
         self.assertIn(f"{PACKAGE}.security.OidcApplicationIntegrationTest", plan["integrationTest"])
         self.assertNotIn(f"{PACKAGE}.integration.TenantCatalogSkuIntegrationTest", plan["integrationTest"])
+
+    def test_catalog_changes_include_line_order_verification(self):
+        plan = classify([str(MAIN / "catalog/service/TenantCatalogService.java")])
+        self.assertIn("order", plan["modules"])
+        self.assertIn(f"{PACKAGE}.integration.TenantOrderCommandIntegrationTest", plan["integrationTest"])
 
     def test_unit_only_change_does_not_start_docker(self):
         plan = classify([str(TEST / "merchant/entity/MerchantTest.java")])
