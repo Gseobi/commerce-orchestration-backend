@@ -8,4 +8,6 @@ public interface TenantPaymentApprovalRecords {
     boolean isReady(long merchantId, long orderId, long paymentId, BigDecimal amount);
 
     void approveReady(long merchantId, long orderId, long paymentId, BigDecimal amount, String providerTransactionId);
+
+    void failReady(long merchantId, long orderId, long paymentId, BigDecimal amount);
 }

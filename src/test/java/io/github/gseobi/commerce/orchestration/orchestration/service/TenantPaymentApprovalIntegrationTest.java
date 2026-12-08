@@ -6,27 +6,36 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import io.github.gseobi.commerce.orchestration.catalog.api.TenantCatalogApplication;
 import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
 import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
 import io.github.gseobi.commerce.orchestration.integration.TestcontainersIntegrationSupport;
+import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockBalances;
+import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockBalances.StockBalance;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantApplication;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantRegistrationCommand;
 import io.github.gseobi.commerce.orchestration.merchant.api.StoreRegistrationCommand;
+import io.github.gseobi.commerce.orchestration.order.api.CreateTenantLineOrderCommand;
 import io.github.gseobi.commerce.orchestration.order.api.CreateTenantOrderCommand;
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderCommands;
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderQuery;
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier;
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier.Candidate;
+import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier.DefinitiveFailure;
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier.Evidence;
+import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier.Unknown;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
 import io.github.gseobi.commerce.orchestration.settlement.api.TenantSettlementRequests;
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -45,6 +54,8 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
     @Autowired private TenantPaymentApproval approval;
     @Autowired private TenantPaymentPreparation preparation;
     @Autowired private TenantOrderCommands orders;
+    @Autowired private TenantCatalogApplication catalog;
+    @Autowired private TenantStockBalances stock;
     @Autowired private TenantOrderQuery query;
     @Autowired private MerchantApplication merchants;
     @Autowired private JdbcTemplate jdbc;
@@ -198,6 +209,108 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
                 .isInstanceOf(IllegalTransactionStateException.class);
         verifyNoInteractions(verifier);
         assertPending(payment);
+    }
+
+    @Test
+    void existingApprovalEntryPointCommitsReservationsAndRejectsOppositeOutcome() {
+        var line = preparedLine();
+        var payment = line.payment();
+        when(verifier.verify(any())).thenAnswer(invocation ->
+                Optional.of(new Evidence(invocation.getArgument(0), "fixture-line-approved")));
+        confirm(payment);
+
+        assertThat(query.getOrder(payment.merchant(), payment.order()).status()).isEqualTo("PAID");
+        assertThat(jdbc.queryForObject("select status from payments where id = ?", String.class, payment.id()))
+                .isEqualTo("APPROVED");
+        assertThat(balance(line)).contains(new StockBalance(8, 0));
+        assertThat(stockMovements(line)).containsExactly("RESERVED", "COMMITTED");
+        assertThat(approvalAudits()).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events", Long.class)).isOne();
+
+        assertError(() -> resolve(payment), ErrorCode.INVALID_ORDER_STATE);
+        assertThat(stockMovements(line)).containsExactly("RESERVED", "COMMITTED");
+    }
+
+    @Test
+    void unresolvedThenDefinitivelyFailedRetainsThenReleasesReservation() {
+        var line = preparedLine();
+        var payment = line.payment();
+        when(verifier.verifyOutcome(any())).thenAnswer(invocation -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return Unknown.UNRESOLVED;
+        });
+        assertThat(resolve(payment)).isEqualTo(TenantPaymentApproval.Resolution.UNRESOLVED);
+        assertPending(payment);
+        assertThat(balance(line)).contains(new StockBalance(10, 2));
+        assertThat(stockMovements(line)).containsExactly("RESERVED");
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events", Long.class)).isZero();
+
+        when(verifier.verifyOutcome(any())).thenAnswer(invocation ->
+                new DefinitiveFailure(invocation.getArgument(0)));
+        assertThat(resolve(payment)).isEqualTo(TenantPaymentApproval.Resolution.DEFINITIVE_FAILURE);
+        assertThat(query.getOrder(payment.merchant(), payment.order()).status()).isEqualTo("FAILED");
+        assertThat(jdbc.queryForObject("select status from payments where id = ?", String.class, payment.id()))
+                .isEqualTo("FAILED");
+        assertThat(balance(line)).contains(new StockBalance(10, 0));
+        assertThat(stockMovements(line)).containsExactly("RESERVED", "RELEASED");
+        assertThat(jdbc.queryForObject("""
+                select count(*) from audit_logs where action = 'TENANT_PAYMENT_FAILED'
+                """, Long.class)).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events", Long.class)).isZero();
+
+        assertError(() -> confirm(payment), ErrorCode.INVALID_ORDER_STATE);
+        assertThat(stockMovements(line)).containsExactly("RESERVED", "RELEASED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void auditWriteFailureRollsBackLineOutcomeAndStock(boolean approved) {
+        var line = preparedLine();
+        when(verifier.verifyOutcome(any())).thenAnswer(invocation -> approved
+                ? new Evidence(invocation.getArgument(0), "fixture-line-audit")
+                : new DefinitiveFailure(invocation.getArgument(0)));
+        jdbc.execute("""
+                alter table audit_logs add constraint ck_test_block_line_outcome
+                    check (action not in ('TENANT_PAYMENT_APPROVED', 'TENANT_PAYMENT_FAILED'))
+                """);
+        try {
+            assertError(() -> resolve(line.payment()), ErrorCode.PAYMENT_FAILED);
+            assertPending(line.payment());
+            assertThat(balance(line)).contains(new StockBalance(10, 2));
+            assertThat(stockMovements(line)).containsExactly("RESERVED");
+            assertThat(jdbc.queryForObject("select count(*) from outbox_events", Long.class)).isZero();
+        } finally {
+            jdbc.execute("alter table audit_logs drop constraint ck_test_block_line_outcome");
+        }
+    }
+
+    private PreparedLine preparedLine() {
+        long merchant = merchants.registerMerchant(new MerchantRegistrationCommand("A", "A", "UTC")).id();
+        long store = merchants.registerStore(new StoreRegistrationCommand(merchant, "STORE", "Store")).id();
+        long product = catalog.registerProduct(merchant, "Product");
+        long sku = catalog.registerSku(merchant, product, "SKU-1", new BigDecimal("5.00"), "KRW");
+        assertThat(stock.open(merchant, store, sku, 10L)).isTrue();
+        long order = orders.createLineOrder(merchant, UUID.randomUUID(), new CreateTenantLineOrderCommand(
+                store, "customer", List.of(new CreateTenantLineOrderCommand.Item(sku, 2)))).order().orderId();
+        return new PreparedLine(new Prepared(merchant, order, preparation.prepare(merchant, order)), store, sku);
+    }
+
+    private Optional<StockBalance> balance(PreparedLine line) {
+        return stock.find(line.payment().merchant(), line.store(), line.sku());
+    }
+
+    private List<String> stockMovements(PreparedLine line) {
+        return jdbc.queryForList("""
+                select movement_kind from inventory_stock_movements
+                where merchant_id = ? and order_id = ? order by id
+                """, String.class, line.payment().merchant(), line.payment().order());
+    }
+
+    private TenantPaymentApproval.Resolution resolve(Prepared payment) {
+        return approval.resolve(payment.merchant(), payment.order(), payment.id());
+    }
+
+    private record PreparedLine(Prepared payment, long store, long sku) {
     }
 
     private void assertPending(Prepared payment) {

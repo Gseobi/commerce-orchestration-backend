@@ -37,7 +37,7 @@ INTEGRATION_OWNERS = {
     "TenantNotificationManualReviewIntegrationTest": {"notification", "merchant"},
     "TenantNotificationRecipientBindingIntegrationTest": {"notification", "merchant"},
     "TenantNotificationWorkerIntegrationTest": {"notification", "merchant"},
-    "TenantPaymentApprovalIntegrationTest": {"payment", "orchestration", "order", "outbox", "audit"},
+    "TenantPaymentApprovalIntegrationTest": {"payment", "orchestration", "order", "outbox", "audit", "inventory", "catalog"},
     "TenantPaymentApprovalRequestIntegrationTest": {"payment", "orchestration", "order", "merchant"},
     "TenantPaymentPreparationIntegrationTest": {"payment", "orchestration", "order", "audit"},
     "TenantSettlementLeaseIntegrationTest": {"outbox", "infrastructure", "admin", "order", "settlement"},

@@ -10,6 +10,7 @@ import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementOutbox
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalRecords;
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier;
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier.Candidate;
+import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier.DefinitiveFailure;
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier.Evidence;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
@@ -31,8 +32,36 @@ class TenantPaymentApproval {
     private final TenantSettlementOutbox outbox;
     private final TransactionTemplate transactions;
 
+    enum Resolution {
+        APPROVED, DEFINITIVE_FAILURE, UNRESOLVED
+    }
+
     @Transactional(propagation = Propagation.NEVER)
     public void confirm(Long merchantId, Long orderId, long paymentId) {
+        Candidate candidate = candidate(merchantId, orderId, paymentId);
+        var evidence = verifier().verify(candidate).orElseThrow(this::rejected);
+        applyApproval(candidate, evidence);
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    public Resolution resolve(Long merchantId, Long orderId, long paymentId) {
+        Candidate candidate = candidate(merchantId, orderId, paymentId);
+        var outcome = verifier().verifyOutcome(candidate);
+        if (outcome instanceof Evidence evidence) {
+            applyApproval(candidate, evidence);
+            return Resolution.APPROVED;
+        }
+        if (outcome instanceof DefinitiveFailure failure) {
+            if (!matches(candidate, failure.binding())) {
+                throw rejected();
+            }
+            applyOutcome(candidate, null);
+            return Resolution.DEFINITIVE_FAILURE;
+        }
+        return Resolution.UNRESOLVED;
+    }
+
+    private Candidate candidate(Long merchantId, Long orderId, long paymentId) {
         if (paymentId <= 0) {
             throw new IllegalArgumentException("Positive paymentId is required.");
         }
@@ -45,19 +74,45 @@ class TenantPaymentApproval {
         if (!payments.isReady(candidate.merchantId(), candidate.orderId(), paymentId, candidate.amount())) {
             throw rejected();
         }
+        return candidate;
+    }
+
+    private TenantPaymentApprovalVerifier verifier() {
         var verifier = verifiers.getIfUnique();
         if (verifier == null) {
             throw rejected();
         }
-        Evidence evidence = verifier.verify(candidate).filter(result -> matches(candidate, result))
-                .orElseThrow(this::rejected);
+        return verifier;
+    }
+
+    private void applyApproval(Candidate candidate, Evidence evidence) {
+        String reference = evidence.providerTransactionId();
+        if (!matches(candidate, evidence.binding()) || reference == null || reference.isBlank()
+                || reference.length() > 100 || !reference.equals(reference.strip())
+                || reference.chars().anyMatch(Character::isISOControl)) {
+            throw rejected();
+        }
+        applyOutcome(candidate, reference);
+    }
+
+    private void applyOutcome(Candidate candidate, String providerTransactionId) {
+        long merchantId = candidate.merchantId();
+        long orderId = candidate.orderId();
+        long paymentId = candidate.paymentId();
         try {
             transactions.executeWithoutResult(tx -> {
-                orderTransition.markPaid(candidate.merchantId(), candidate.orderId(), candidate.amount(), candidate.currency());
-                payments.approveReady(candidate.merchantId(), candidate.orderId(), candidate.paymentId(),
-                        candidate.amount(), evidence.providerTransactionId());
-                audit.recordPaymentApproved(candidate.merchantId(), candidate.orderId());
-                outbox.append(new TenantSettlementEvent(candidate.merchantId(), candidate.orderId()));
+                if (providerTransactionId != null) {
+                    orderTransition.markPaid(merchantId, orderId, candidate.amount(), candidate.currency());
+                    payments.approveReady(merchantId, orderId, paymentId, candidate.amount(), providerTransactionId);
+                    orderTransition.settlePaymentReservation(merchantId, orderId, true);
+                    audit.recordPaymentApproved(merchantId, orderId);
+                    outbox.append(new TenantSettlementEvent(merchantId, orderId));
+                } else {
+                    orderTransition.markPaymentFailed(merchantId, orderId, candidate.amount(), candidate.currency());
+                    payments.failReady(merchantId, orderId, paymentId, candidate.amount());
+                    orderTransition.settlePaymentReservation(merchantId, orderId, false);
+                    audit.recordPaymentFailed(merchantId, orderId);
+                }
             });
         } catch (DataIntegrityViolationException exception) {
             // Do not expose database details containing the provider transaction identifier.
@@ -65,15 +120,11 @@ class TenantPaymentApproval {
         }
     }
 
-    private boolean matches(Candidate expected, Evidence evidence) {
-        Candidate actual = evidence.binding();
-        String reference = evidence.providerTransactionId();
+    private boolean matches(Candidate expected, Candidate actual) {
         return actual != null && actual.merchantId() == expected.merchantId()
                 && actual.orderId() == expected.orderId() && actual.paymentId() == expected.paymentId()
                 && actual.amount() != null && expected.amount().compareTo(actual.amount()) == 0
-                && expected.currency().equals(actual.currency())
-                && reference != null && !reference.isBlank() && reference.length() <= 100
-                && reference.equals(reference.strip()) && reference.chars().noneMatch(Character::isISOControl);
+                && expected.currency().equals(actual.currency());
     }
 
     private BusinessException rejected() {

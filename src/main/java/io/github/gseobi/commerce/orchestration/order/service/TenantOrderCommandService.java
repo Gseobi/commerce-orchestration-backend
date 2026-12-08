@@ -201,15 +201,48 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
         if (updated != 1) {
             throw new BusinessException(ErrorCode.INVALID_ORDER_STATE);
         }
+        var demand = paymentDemand(merchantId, orderId);
+        if (!demand.isEmpty() && !inventory.hasActiveReservation(merchantId, orderId, demand)) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE);
+        }
         return order;
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void markPaid(long merchantId, long orderId, BigDecimal amount, String currency) {
-        if (orders.markPaid(merchantId, orderId, amount, currency) != 1) {
+        applyPaymentOutcome(merchantId, orderId, amount, currency, true);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markPaymentFailed(long merchantId, long orderId, BigDecimal amount, String currency) {
+        applyPaymentOutcome(merchantId, orderId, amount, currency, false);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void settlePaymentReservation(long merchantId, long orderId, boolean approved) {
+        var demand = paymentDemand(merchantId, orderId);
+        if (demand.isEmpty()) {
+            return;
+        }
+        if (!inventory.hasActiveReservation(merchantId, orderId, demand)
+                || !(approved ? inventory.commit(merchantId, orderId) : inventory.release(merchantId, orderId))) {
+            throw new BusinessException(ErrorCode.INVALID_STOCK_RESERVATION);
+        }
+    }
+
+    private void applyPaymentOutcome(long merchantId, long orderId, BigDecimal amount, String currency,
+                                     boolean approved) {
+        if (orders.applyPaymentOutcome(merchantId, orderId, amount, currency, approved) != 1) {
             throw new BusinessException(ErrorCode.INVALID_ORDER_STATE);
         }
+    }
+
+    private List<Demand> paymentDemand(long merchantId, long orderId) {
+        return orders.findLines(merchantId, orderId).stream()
+                .map(line -> new Demand(line.skuId(), line.quantity())).toList();
     }
 
     private void requirePositive(Long id) {

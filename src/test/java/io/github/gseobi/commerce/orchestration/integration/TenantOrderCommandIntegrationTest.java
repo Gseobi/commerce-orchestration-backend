@@ -227,7 +227,7 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
     }
 
     @Test
-    void lineOrdersReleaseReservationsOnCancellationButCannotEnterPayment() {
+    void reservedLineOrdersCanEnterPaymentAndCancellationStillReleasesStock() {
         long merchant = merchant("A"), store = store(merchant);
         long sku = sku(merchant, "SKU-A", "5.00", "KRW");
         assertThat(stock.open(merchant, store, sku, 2L)).isTrue();
@@ -235,8 +235,11 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
         var command = lineCommand(store, new Item(sku, 2));
         long orderId = commands.createLineOrder(merchant, key, command).order().orderId();
 
-        assertError(() -> new TransactionTemplate(transactionManager).executeWithoutResult(
-                tx -> paymentClaim.claimPayment(merchant, orderId)), ErrorCode.INVALID_ORDER_STATE);
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            assertThat(paymentClaim.claimPayment(merchant, orderId).status()).isEqualTo("PAYMENT_PENDING");
+            assertThat(stock.find(merchant, store, sku)).contains(new StockBalance(2, 2));
+            tx.setRollbackOnly();
+        });
         assertThat(commands.createLineOrder(merchant, key, command).order().status()).isEqualTo("CREATED");
 
         new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
