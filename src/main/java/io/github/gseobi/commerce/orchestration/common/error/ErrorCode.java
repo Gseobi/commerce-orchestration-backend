@@ -10,6 +10,8 @@ public enum ErrorCode {
     DUPLICATE_STORE_CODE(HttpStatus.CONFLICT, "DUPLICATE_STORE_CODE", "이미 사용 중인 스토어 코드입니다."),
     ORDER_CREATION_REQUEST_CONFLICT(HttpStatus.CONFLICT, "ORDER_CREATION_REQUEST_CONFLICT",
             "다른 주문 정보로 사용된 생성 요청 ID입니다."),
+    INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "INSUFFICIENT_STOCK", "가용 재고가 부족합니다."),
+    INVALID_STOCK_RESERVATION(HttpStatus.CONFLICT, "INVALID_STOCK_RESERVATION", "재고 예약을 처리할 수 없습니다."),
     ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "주문을 찾을 수 없습니다."),
     INVALID_ORDER_STATE(HttpStatus.BAD_REQUEST, "INVALID_ORDER_STATE", "현재 주문 상태에서는 요청을 처리할 수 없습니다."),
     PAYMENT_FAILED(HttpStatus.BAD_REQUEST, "PAYMENT_FAILED", "결제 처리에 실패했습니다."),

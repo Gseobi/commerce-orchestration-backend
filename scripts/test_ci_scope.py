@@ -41,10 +41,13 @@ class ScopeTests(unittest.TestCase):
         plan = classify([str(TEST / "integration/TenantCatalogSkuIntegrationTest.java")])
         self.assertEqual(plan["integrationTest"], [f"{PACKAGE}.integration.TenantCatalogSkuIntegrationTest"])
 
-    def test_inventory_uses_only_stock_integration_suite(self):
+    def test_inventory_selects_stock_integration_suites(self):
         plan = classify([str(MAIN / "inventory/service/TenantStockBalanceService.java")])
         self.assertEqual(plan["modules"], ["inventory"])
-        self.assertEqual(plan["integrationTest"], [f"{PACKAGE}.integration.TenantStockBalanceIntegrationTest"])
+        self.assertEqual(plan["integrationTest"], [
+            f"{PACKAGE}.integration.TenantStockBalanceIntegrationTest",
+            f"{PACKAGE}.integration.TenantStockReservationIntegrationTest",
+        ])
         self.assertIn(f"{PACKAGE}.architecture.ModulithArchitectureTest", plan["test"])
 
     def test_catalog_change_also_checks_inventory(self):

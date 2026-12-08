@@ -29,6 +29,7 @@ INTEGRATION_OWNERS = {
     "ProviderCredentialReferenceIntegrationTest": {"merchant", "payment"},
     "TenantCatalogSkuIntegrationTest": {"catalog", "merchant"},
     "TenantStockBalanceIntegrationTest": {"inventory", "catalog", "merchant"},
+    "TenantStockReservationIntegrationTest": {"inventory", "order", "catalog", "merchant"},
     "TenantOrderCommandIntegrationTest": {"order", "merchant"},
     "TenantOrderQueryIntegrationTest": {"order", "merchant"},
     "OidcApplicationIntegrationTest": {"security", "admin", "order", "notification", "outbox", "merchant"},
