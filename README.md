@@ -1,24 +1,31 @@
 # commerce-orchestration-backend
 
-Spring Boot 기반 commerce orchestration backend입니다.
+소규모 사업자의 주문·재고·결제·정산·알림을 연결하는 Spring Boot 기반 이커머스 백엔드입니다.
 
-이 프로젝트는 커머스 주문 API 자체보다, 주문 이후 이어지는 payment · settlement · notification · outbox publish 흐름에서 발생하는 상태 불일치, 실패 분기, 복구 경로를 어떻게 제어할 것인가에 초점을 둡니다.
+## 프로젝트의 출발과 제품화 방향
 
-주문 이후 후속 처리를 단순 순차 호출로 흩뿌리지 않고, `CommerceOrchestrationService`를 중심으로 명시적 상태 전이, failure branching, compensation, retry/dead-letter, admin reprocessing 흐름으로 추적 가능하게 구성했습니다.
+처음에는 주문 이후의 상태 전이, 실패 처리, 운영 복구를 검증하는 포트폴리오로 시작했습니다.
+현재는 이 기반에 가맹점 권한, 상품·SKU, 주문 라인, 재고 예약을 연결해 소규모 사업자가 사용할 수 있는
+이커머스 제품으로 개발하고 있습니다. 실제 PG·발송 채널·배송 연동과 상용 운영 검증은 후속 단계입니다.
 
-이 레포는 포트폴리오의 orchestration 기반을 소규모 사업자용 제품으로 확장하고 있습니다.
-현재는 P0 foundation 진행 중이며 재고·실제 PG·배송 기능이나 실서비스 출시가 완료된 상태는 아닙니다.
-[현재 구현 기준선](/docs/project-status.md)과 [제품화 Roadmap](/docs/productization/README.md), [SaaS 진척도와 검증 현황](/docs/productization/saas-progress.md)을 먼저 확인합니다.
+개발자는 사내 레거시 프로젝트의 AX 전환을 전담하며 PM 역할부터 개발까지 주도한 경험을
+이 프로젝트의 개발 방식에 적용하고 있습니다. 기존 흐름과 제약을 먼저 파악하고, 요구사항·작업 범위·
+검증 기준을 정한 뒤 기능을 단계적으로 연결합니다. AI는 구현 초안, 테스트 보강, 문서 대조에 활용하고,
+제품 방향과 설계 결정, 검증 결과의 확인은 개발자가 맡습니다.
+[AI 활용과 검증 기준](docs/ai-assisted-development.md)
+
+[현재 구현 기준선](docs/project-status.md) · [제품화 로드맵](docs/productization/README.md) · [SaaS 진척도](docs/productization/saas-progress.md)
 
 ## 현재 구현 범위
 
 | 영역 | 제공 범위 |
 |---|---|
 | 가맹점 API | OIDC로 스토어·주문 헤더·정산 DLQ를 조회하고 주문을 생성·결제 전 취소하거나 정산 DLQ를 재등록합니다. 조회는 READ, 변경은 WRITE membership을 확인합니다. [Membership 초대 수락](docs/productization/tenant-invitation-http-contract.md)은 OIDC로 확인된 수신자에게 열려 있습니다. |
+| 상품·재고·결제 | 내부 계약에서 SKU와 주문 당시 가격을 저장하고 재고를 예약합니다. 검증된 승인 시 차감하고, 최종 미승인과 결제 전 취소 시 해제합니다. 결제 결과가 미확정이면 예약을 유지합니다. |
 | 정산·알림 | 승인 후 내부 정산 요청과 알림 intent를 만들고, 재전달의 중복을 방지합니다. 알림은 수신처 UUID를 고정하고 전달 직전에 활성 상태를 다시 확인합니다. 발송 경계는 테스트용 어댑터로 검증했습니다. |
 | 가맹점 운영 | 내부 초기 운영자 등록·회수와 변경 감사를 지원합니다. 수신처와 제공자 credential은 가맹점 범위의 참조로 관리합니다. |
 
-실제 PG 실행, 실제 알림 채널·비밀 저장소 연결, 결제 후 취소·환불과 회원 초대는 후속 범위입니다.
+실제 PG 실행, 실제 알림 채널·비밀 저장소 연결, 결제 후 취소·환불과 공개 초대 발급은 후속 범위입니다.
 [구현 기준선](docs/project-status.md) · [API 명세](docs/openapi/openapi.yaml) · [후속 작업](docs/productization/saas-progress.md)
 
 ## 제품화 P0 실습 · 가맹점 결제 승인 → 정산 요청
@@ -410,7 +417,7 @@ README에서는 구현 범위를 과장하지 않고, "무엇을 검증하는 �
 - admin 레벨 재처리 / 재검증 API 고도화
 - provider callback API와 full WebClient timeout confirmation flow 구현
 
-짧게 말해 이 프로젝트는 CRUD showcase보다는 커머스 거래 흐름의 orchestration, explicit state transition, failure handling, compensation, retry/dead-letter, 운영 복구 지점을 보여주는 포트폴리오 성격이 강합니다.
+제품화 과정에서 거래 상태, 보상, 재시도와 운영 복구의 근거를 남깁니다. 주문·재고·결제 기능을 확장할 때도 이 검증 기준을 적용합니다.
 
 ---
 
@@ -551,7 +558,7 @@ DB 스키마는 Flyway migration을 기준으로 관리합니다.
   - 주문 이후 결제, 정산, 알림, Outbox 흐름을 상태 전이와 Orchestration 관점에서 정리한 대표 설계 글입니다.
 - Velog: [Outbox 재처리 구조에서 중복 처리와 멱등성을 설계하기](https://velog.io/@wsx2386/Outbox-%EC%9E%AC%EC%B2%98%EB%A6%AC-%EA%B5%AC%EC%A1%B0%EC%97%90%EC%84%9C-%EC%A4%91%EB%B3%B5-%EC%B2%98%EB%A6%AC%EC%99%80-%EB%A9%B1%EB%93%B1%EC%84%B1%EC%9D%84-%EC%96%B4%EB%96%BB%EA%B2%8C-%EB%B0%A9%EC%96%B4%ED%95%A0%EA%B9%8C)
   - Outbox와 Retry 구조에서 발생할 수 있는 중복 요청, 동시 재처리, 중복 publish 가능성을 `paymentRequestId`와 `PROCESSING` claim으로 제어한 과정을 정리한 심화 글입니다.
-- Portfolio Index: [Backend Portfolio / Notes Index](https://velog.io/@wsx2386/백엔드-포트폴리오-글-모음-운영형-Backend-문제를-구조로-풀어낸-기록)
+- 기술 글 모음: [개발 노트](https://velog.io/@wsx2386/백엔드-포트폴리오-글-모음-운영형-Backend-문제를-구조로-풀어낸-기록)
 
 ---
 
