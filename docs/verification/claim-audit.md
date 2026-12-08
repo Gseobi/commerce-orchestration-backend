@@ -293,3 +293,11 @@ Evidence Ladder는 README/docs claim이 코드보다 앞서가지 않도록 아�
 - Tests: adapter/controller unit tests, `OidcApplicationIntegrationTest`, `SecurityModeTest`
 - Notes: Request identity selectors and token roles never provision membership. Demo ADMIN cannot access the route.
 - Boundary: One read-only slice, not complete production IdP setup or multi-tenant commerce protection.
+
+## V27 stock shortage detection
+
+- Implemented: scoped internal threshold configuration/removal and immutable downward-crossing history keyed by reservation movement ID.
+- Evidence: `TenantStockShortages`, `TenantStockShortageService`, V27 migration and `TenantStockShortageIntegrationTest`.
+- Transaction: reservation balance/movement/history commit or roll back together; configuration locks the same balance row.
+- Boundary: no retrospective alert on configuration, no additional alert while already below threshold;
+  no public HTTP, Kafka/Outbox event publication or actual notification delivery.

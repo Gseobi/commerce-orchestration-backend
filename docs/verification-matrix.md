@@ -6,6 +6,15 @@
 구현 기준은 [Project Status](project-status.md), 승인 적용 단계의 과거 수치는
 [HB3c-4 검증 보고서](verification/tenant-payment-approval-test-report.md)를 참고합니다.
 
+### Tenant stock shortage threshold and history
+
+- Implementation: V27, `TenantStockShortages`, `TenantStockShortageService`, reservation movement hook.
+- Tests: `TenantStockShortageIntegrationTest` — crossing boundary/zero/max/unconfigured, replay,
+  recovery and re-crossing, concurrent reservations/configuration, multi-SKU/caller/history-write rollback,
+  merchant isolation/scoped FK, append-only/cursor, V26→V27 preservation.
+- Boundary: internal authorized-caller contract only; no HTTP, Kafka/Outbox publication or channel delivery.
+- Contract: [V27 내부 부족 감지](productization/tenant-stock-shortage.md).
+
 ### Tenant Settlement Request and Relay Recovery
 
 - Implementation: V11/V12, `TenantSettlementRelay`, `TenantSettlementDeliveryStore`, `TenantSettlementListener`.

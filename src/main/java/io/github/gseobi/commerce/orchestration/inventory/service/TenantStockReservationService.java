@@ -25,6 +25,7 @@ class TenantStockReservationService implements TenantStockReservations {
 
     private final OrderStoreAccess stores;
     private final JdbcClient jdbc;
+    private final TenantStockShortageService shortages;
 
     @Override
     public void reserve(long merchantId, long storeId, long orderId, List<Demand> demands) {
@@ -69,7 +70,8 @@ class TenantStockReservationService implements TenantStockReservations {
                     .param("skuId", demand.skuId())
                     .param("quantity", demand.quantity())
                     .update();
-            appendMovement(merchantId, orderId, demand, State.RESERVED);
+            long movementId = appendMovement(merchantId, orderId, demand, State.RESERVED);
+            shortages.recordCrossing(merchantId, storeId, orderId, demand.skuId(), movementId, demand.quantity());
         }
     }
 
@@ -147,15 +149,16 @@ class TenantStockReservationService implements TenantStockReservations {
                 .list();
     }
 
-    private void appendMovement(long merchantId, long orderId, Demand demand, State state) {
-        scoped("""
+    private long appendMovement(long merchantId, long orderId, Demand demand, State state) {
+        return scoped("""
                 insert into inventory_stock_movements (merchant_id, order_id, sku_id, quantity, movement_kind)
                 values (:merchantId, :orderId, :skuId, :quantity, :movementKind)
+                returning id
                 """, merchantId, orderId)
                 .param("skuId", demand.skuId())
                 .param("quantity", demand.quantity())
                 .param("movementKind", state.name())
-                .update();
+                .query(Long.class).single();
     }
 
     private JdbcClient.StatementSpec scoped(String sql, long merchantId, long orderId) {
