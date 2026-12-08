@@ -13,16 +13,19 @@ public interface MerchantMembershipInvitations {
 
     boolean accept(long merchantId, String verifiedActorId, String token);
 
+    /** Cancels one outstanding invitation by its internal ID without the original token. */
+    boolean cancel(long merchantId, String requestedBy, long invitationId);
+
     enum Role {
         VIEWER,
         OPERATOR
     }
 
-    record IssuedInvitation(String token, Instant expiresAt) {
+    record IssuedInvitation(long invitationId, String token, Instant expiresAt) {
 
         @Override
         public String toString() {
-            return "IssuedInvitation[expiresAt=" + expiresAt + "]";
+            return "IssuedInvitation[invitationId=" + invitationId + ", expiresAt=" + expiresAt + "]";
         }
     }
 }
