@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import io.github.gseobi.commerce.orchestration.catalog.api.CatalogOrderRead;
+import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockReservations;
 import io.github.gseobi.commerce.orchestration.merchant.api.OrderStoreAccess;
 import io.github.gseobi.commerce.orchestration.merchant.api.OrderStoreAccess.OrderStoreSnapshot;
 import io.github.gseobi.commerce.orchestration.order.api.CreateTenantOrderCommand;
@@ -25,6 +27,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class TenantOrderCommandServiceTest {
 
     @Mock private OrderStoreAccess stores;
+    @Mock private CatalogOrderRead catalog;
+    @Mock private TenantStockReservations inventory;
     @Mock private TenantOrderWriteRepository orders;
     @Mock private TenantOrderQuery query;
     @InjectMocks private TenantOrderCommandService service;
@@ -33,7 +37,7 @@ class TenantOrderCommandServiceTest {
     @MethodSource("invalidCommands")
     void rejectsInvalidCommandBeforeStoreOrOrderAccess(CreateTenantOrderCommand command) {
         assertThatThrownBy(() -> service.create(1L, command)).isInstanceOf(IllegalArgumentException.class);
-        verifyNoInteractions(stores, orders, query);
+        verifyNoInteractions(stores, orders, query, catalog, inventory);
     }
 
     @Test
@@ -43,7 +47,7 @@ class TenantOrderCommandServiceTest {
         assertThatThrownBy(() -> service.cancelCreated(-1L, 1L)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> service.createIdempotently(1L, null, command(BigDecimal.ONE)))
                 .isInstanceOf(IllegalArgumentException.class);
-        verifyNoInteractions(stores, orders, query);
+        verifyNoInteractions(stores, orders, query, catalog, inventory);
     }
 
     @Test
@@ -57,6 +61,7 @@ class TenantOrderCommandServiceTest {
 
         assertThat(service.create(1L, command)).isEqualTo(expected);
         assertThat(command.toString()).doesNotContain(command.customerId());
+        verifyNoInteractions(catalog, inventory);
     }
 
     private static Stream<CreateTenantOrderCommand> invalidCommands() {
