@@ -1,8 +1,7 @@
 # 가맹점 초대 전달과 OIDC 수락 계약
 
-P0 후속 설계입니다. 기준은 PR #36이 병합된 `8df5f06`입니다.
-[내부 초대 구현](merchant-membership-invitations.md)의 발급·수락·감사 로직을 재사용합니다.
-아래 HTTP와 전달 채널은 구현 계획입니다.
+OIDC 수락 HTTP는 [내부 초대 구현](merchant-membership-invitations.md)의 수락·감사
+로직을 재사용합니다. 발급은 내부 계약으로 제공하며, 실제 전달 채널과 운영 활성화는 후속 범위입니다.
 
 ## 발급과 전달
 
@@ -28,7 +27,7 @@ P0 후속 설계입니다. 기준은 PR #36이 병합된 `8df5f06`입니다.
 |---|---|
 | 경로 | `POST /api/merchants/{merchantId}/membership-invitations/accept` |
 | 인증 | OIDC mode 전용. 기존 Resource Server가 검증한 access token과 `MerchantRequestAccessAdapter.trustedActorId()`로 수신자 actor를 확정합니다. |
-| 요청 | 양수 `merchantId` 경로 변수와 JSON body의 문자열 `token`만 사용합니다. actor, role, issuer, merchant 정보가 body나 별도 헤더에 들어와도 권한 근거로 사용하지 않습니다. 계약 외 body 필드는 거부합니다. |
+| 요청 | 양수 `merchantId` 경로 변수와 JSON body의 문자열 `token`만 사용합니다. actor, role, issuer, merchant 정보가 body나 별도 헤더에 들어와도 권한 근거로 사용하지 않습니다. 쿼리 문자열과 계약 외 body 필드는 거부합니다. JSON 요청 본문의 최대 크기는 1024바이트입니다. |
 | 인가 | 기존 merchant membership `READ`·`WRITE`를 사전 요구하지 않습니다. 검증된 로그인 actor와 초대가 같은 가맹점과 대상 actor에 묶여 있는지 내부 수락 서비스가 판정합니다. |
 | 연결 | 요청 어댑터는 `MerchantMembershipInvitations.accept`를 한 번 호출합니다. 내부의 잠금·만료·미사용·발급자 재확인과 감사 트랜잭션을 유지합니다. |
 
@@ -58,13 +57,13 @@ P0 후속 설계입니다. 기준은 PR #36이 병합된 `8df5f06`입니다.
   OIDC chain에 위 `POST` 한 개를 추가하고 demo/disabled에서 요청이 초대 서비스에 도달하지
   않도록 확인합니다.
 
-## 후속 작업과 출시 확인
+## 검증 시나리오와 출시 확인
 
 | 순서 | 확인할 결과 |
 |---|---|
 | 1. 수락 어댑터와 Security filter | 정상 수락, 잘못된 issuer/audience와 ID token의 401, actor·role 변조 및 cross-tenant 차단, 잘못된 body·ID의 400, 다른 method와 demo/disabled 차단. |
 | 2. 내부 계약 회귀 | 동시 요청 한 건만 204 및 성공 감사 한 건, 만료 직전·이후 판정, 재호출, 가맹점 정지와 발급자 회수, 감사 장애 롤백 후 유효한 재시도. Testcontainers로 실행합니다. |
 | 3. 전달·운영 검증 | 승인된 전달 경로와 수신자 계정 검증을 결정합니다. 시험 토큰 표식을 사용해 브라우저, 프록시, 애플리케이션 로그·APM에서 노출이 없는지, rate limit과 전달 실패 지원 정책을 확인합니다. |
-| 4. 문서·활성화 | 구현과 회귀가 완료되면 실제 `POST`만 OpenAPI에 반영합니다. 전달과 운영 테스트를 통과한 뒤 노출을 승인합니다. |
+| 4. 활성화 | 구현된 `POST`를 [OpenAPI](../openapi/openapi.yaml)에 반영했습니다. 실제 전달과 운영 테스트를 통과한 뒤 노출을 승인합니다. |
 
 실제 IdP 연동, 초대 단건 취소, self-service 발급은 이 계약의 승인 범위 밖입니다.

@@ -10,7 +10,9 @@ info:
     They require APP_SECURITY_MODE=demo with a local/test profile. Default disabled
     mode denies business access. OIDC mode exposes merchant-scoped store, order detail, settlement dead-letter,
     and settlement notification manual-review reads with READ membership and merchant order creation, pre-payment cancellation, and settlement dead-letter requeue with WRITE membership.
-    Legacy Orders/Admin/Auth paths stay denied. No production IdP connection is claimed.
+    OIDC mode also accepts a merchant membership invitation for a verified recipient
+    before that actor has a membership. Legacy Orders/Admin/Auth paths stay denied.
+    No production IdP connection is claimed.
 
     This document describes only currently implemented endpoints. Future scope
     items such as provider callbacks, WebClient timeout confirmation flow,
@@ -37,7 +39,52 @@ tags:
     description: OIDC-only settlement dead-letter query and requeue.
   - name: Merchant Settlement Notifications
     description: OIDC-only settlement notification manual review.
+  - name: Merchant Membership
+    description: OIDC-only invitation acceptance by its verified recipient.
 paths:
+  /api/merchants/{merchantId}/membership-invitations/accept:
+    post:
+      tags: [Merchant Membership]
+      summary: Accept a merchant membership invitation
+      description: |
+        OIDC mode only. The verified JWT identity must match the intended
+        recipient, and prior merchant membership is unnecessary. Send the token
+        only in the JSON body. Query parameters and extra JSON properties are
+        rejected. Maximum JSON body size is 1024 bytes. A consumed, expired,
+        revoked, or mismatched invitation produces the same forbidden response.
+        Invitation issuance stays internal. Production token delivery is outside this API.
+      operationId: acceptMerchantMembershipInvitation
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  format: password
+                  writeOnly: true
+      responses:
+        '204':
+          description: Invitation accepted and membership created.
+          headers:
+            Cache-Control:
+              schema: {type: string, example: no-store}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
   /api/merchants/{merchantId}/stores/{storeId}:
     get:
       tags:

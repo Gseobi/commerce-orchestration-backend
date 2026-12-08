@@ -71,6 +71,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, MerchantOrderController.PATH).authenticated()
                 .requestMatchers(HttpMethod.POST, MerchantOrderController.COLLECTION_PATH).authenticated()
                 .requestMatchers(HttpMethod.POST, MerchantOrderController.CANCEL_PATH).authenticated()
+                .requestMatchers(HttpMethod.POST, MerchantMembershipInvitationController.ACCEPT_PATH).authenticated()
                 .requestMatchers(HttpMethod.GET, TenantSettlementDeadLetterController.PATH).authenticated()
                 .requestMatchers(HttpMethod.GET, TenantNotificationManualReviewController.PATH).authenticated()
                 .requestMatchers(HttpMethod.POST, TenantSettlementDeadLetterController.REQUEUE_PATH).authenticated()
