@@ -1,0 +1,52 @@
+# 로컬 준비 상태와 복원 점검
+
+이 문서는 프로젝트의 Docker Compose와 로컬 앱을 점검합니다. Java 21, Docker Compose,
+curl, Python 3을 사용합니다. 테스트 결과를 기록할 때는 `git rev-parse HEAD`로
+실행한 커밋을 함께 남깁니다.
+
+## 준비 상태
+
+한 터미널에서 Compose를 시작하고 앱을 실행합니다.
+
+```bash
+docker compose up -d postgres kafka
+SPRING_PROFILES_ACTIVE=local APP_SECURITY_MODE=disabled ./gradlew bootRun
+```
+
+다른 터미널에서 다음을 실행합니다. 앱을 8080 이외의 포트로 실행했다면
+`LOCAL_HTTP_PORT`로 해당 포트를 지정합니다.
+
+```bash
+./scripts/check-local-readiness.sh
+```
+
+| 검사 | 통과 조건 |
+|---|---|
+| PostgreSQL | Compose의 postgres 컨테이너에서 애플리케이션 DB로 연결 |
+| Flyway | 기본 schema의 성공 이력 중 마지막 버전이 현재 checkout의 최신 SQL migration과 일치하고 실패 이력이 없음 |
+| Kafka | Compose의 kafka 컨테이너에서 broker에 접속해 topic 목록을 요청할 수 있음 |
+| 애플리케이션 | loopback의 Actuator health가 HTTP 성공 및 JSON `UP` 반환 |
+
+스크립트는 DB·메시지 상태를 바꾸거나 컨테이너를 시작·정리하지 않습니다. DB 비밀번호,
+데이터 행 및 Kafka topic 목록은 결과에 출력하지 않습니다. 새 DB는 앱 기동과 migration이
+끝난 뒤 검사합니다. Compose 기본 DB·Flyway history를 사용하며 운영 환경에는 별도
+readiness·권한 검증을 적용합니다.
+
+## 복원 리허설
+
+1. 폐기 가능한 별도 DB에 현재 `main`의 Flyway를 적용합니다. 합성 merchant, 주문, 정산,
+   Outbox fixture만 준비하고 원본 DB 이름과 migration 버전, 표별 행 수를 기록합니다.
+2. 합성 데이터 DB에서 custom-format `pg_dump`를 생성합니다. 접속 문자열·비밀번호는 출력이나
+   테스트 결과에 남기지 않습니다. 빈 별도 DB에 `pg_restore --exit-on-error --no-owner`로 복원합니다.
+3. 원본과 복원 DB에서 가맹점·주문·정산·Outbox의 행 수와 외래 키가 가리키는 가맹점/주문을
+   비교합니다. Flyway history와 대표 주문·Outbox 상태도 대조합니다.
+4. 복원 DB를 대상으로 앱을 별도 포트에서 부팅합니다. 작업 스케줄러와 외부 전송 경로를
+   비활성화하고, 앱 health와 대표 읽기 경로를 확인합니다. 사용한 DB와 커밋, 실제 복원 시간,
+   발견된 차이를 기록합니다.
+5. 지원하는 이전 스키마를 새 버전으로 올릴 때는 별도 복원본에서 순서대로 Flyway를 실행하고,
+   기존 행 보존과 새 제약을 함께 확인합니다. 실패하면 migration과 잠금 원인을 기록하고
+   새 복원본으로 재현합니다.
+
+이 리허설과 CI 결과는 별도 기록입니다. 현재 코드의 PostgreSQL/Kafka 통합 검증은
+[Verification Matrix](../verification-matrix.md)를 참고합니다. 운영용 RPO/RTO, 실제 백업
+저장소 정책, 경보와 용량 기준은 운영 환경과 책임 범위를 정한 뒤 검증합니다.
