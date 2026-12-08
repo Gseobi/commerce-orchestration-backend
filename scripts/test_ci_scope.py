@@ -41,6 +41,17 @@ class ScopeTests(unittest.TestCase):
         plan = classify([str(TEST / "integration/TenantCatalogSkuIntegrationTest.java")])
         self.assertEqual(plan["integrationTest"], [f"{PACKAGE}.integration.TenantCatalogSkuIntegrationTest"])
 
+    def test_inventory_uses_only_stock_integration_suite(self):
+        plan = classify([str(MAIN / "inventory/service/TenantStockBalanceService.java")])
+        self.assertEqual(plan["modules"], ["inventory"])
+        self.assertEqual(plan["integrationTest"], [f"{PACKAGE}.integration.TenantStockBalanceIntegrationTest"])
+        self.assertIn(f"{PACKAGE}.architecture.ModulithArchitectureTest", plan["test"])
+
+    def test_catalog_change_also_checks_inventory(self):
+        plan = classify([str(MAIN / "catalog/service/TenantCatalogService.java")])
+        self.assertIn("inventory", plan["modules"])
+        self.assertIn(f"{PACKAGE}.integration.TenantStockBalanceIntegrationTest", plan["integrationTest"])
+
     def test_shared_unknown_or_deleted_test_falls_back_to_full(self):
         for path in (MAIN / "common/error/BusinessException.java", MAIN / "catalog/package-info.java",
                      MAIN / "future/NewModule.java", TEST / "integration/TestcontainersIntegrationSupport.java",
