@@ -28,6 +28,7 @@ INTEGRATION_OWNERS = {
     "OutboxRetryDeadLetterIntegrationTest": {"outbox", "infrastructure", "admin"},
     "ProviderCredentialReferenceIntegrationTest": {"merchant", "payment"},
     "TenantCatalogSkuIntegrationTest": {"catalog", "merchant"},
+    "TenantStockBalanceIntegrationTest": {"inventory", "catalog", "merchant"},
     "TenantOrderCommandIntegrationTest": {"order", "merchant"},
     "TenantOrderQueryIntegrationTest": {"order", "merchant"},
     "OidcApplicationIntegrationTest": {"security", "admin", "order", "notification", "outbox", "merchant"},

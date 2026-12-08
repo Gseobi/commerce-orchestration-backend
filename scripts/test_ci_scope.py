@@ -14,10 +14,10 @@ class ScopeTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(classify(["README.md", path])["mode"], "full")
 
-    def test_catalog_uses_only_its_integration_suite(self):
+    def test_catalog_includes_its_integration_suite(self):
         plan = classify([str(MAIN / "catalog/service/TenantCatalogService.java")])
-        self.assertEqual(plan["modules"], ["catalog"])
-        self.assertEqual(plan["integrationTest"], [f"{PACKAGE}.integration.TenantCatalogSkuIntegrationTest"])
+        self.assertIn("catalog", plan["modules"])
+        self.assertIn(f"{PACKAGE}.integration.TenantCatalogSkuIntegrationTest", plan["integrationTest"])
         self.assertIn(f"{PACKAGE}.architecture.ModulithArchitectureTest", plan["test"])
 
     def test_payment_includes_dependents_but_excludes_catalog(self):
@@ -35,6 +35,17 @@ class ScopeTests(unittest.TestCase):
     def test_tagged_test_only_runs_that_integration_class(self):
         plan = classify([str(TEST / "integration/TenantCatalogSkuIntegrationTest.java")])
         self.assertEqual(plan["integrationTest"], [f"{PACKAGE}.integration.TenantCatalogSkuIntegrationTest"])
+
+    def test_inventory_uses_only_stock_integration_suite(self):
+        plan = classify([str(MAIN / "inventory/service/TenantStockBalanceService.java")])
+        self.assertEqual(plan["modules"], ["inventory"])
+        self.assertEqual(plan["integrationTest"], [f"{PACKAGE}.integration.TenantStockBalanceIntegrationTest"])
+        self.assertIn(f"{PACKAGE}.architecture.ModulithArchitectureTest", plan["test"])
+
+    def test_catalog_change_also_checks_inventory(self):
+        plan = classify([str(MAIN / "catalog/service/TenantCatalogService.java")])
+        self.assertIn("inventory", plan["modules"])
+        self.assertIn(f"{PACKAGE}.integration.TenantStockBalanceIntegrationTest", plan["integrationTest"])
 
     def test_shared_unknown_or_deleted_test_falls_back_to_full(self):
         for path in (MAIN / "common/error/BusinessException.java", MAIN / "catalog/package-info.java",

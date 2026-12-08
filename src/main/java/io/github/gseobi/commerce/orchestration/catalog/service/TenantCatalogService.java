@@ -1,6 +1,7 @@
 package io.github.gseobi.commerce.orchestration.catalog.service;
 
 import io.github.gseobi.commerce.orchestration.catalog.api.CatalogOrderRead;
+import io.github.gseobi.commerce.orchestration.catalog.api.CatalogSkuOwnership;
 import io.github.gseobi.commerce.orchestration.catalog.api.TenantCatalogApplication;
 import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
 import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
@@ -15,7 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 @Transactional
-class TenantCatalogService implements TenantCatalogApplication, CatalogOrderRead {
+class TenantCatalogService implements TenantCatalogApplication, CatalogOrderRead, CatalogSkuOwnership {
 
     private final ActiveMerchantAccess merchants;
     private final JdbcClient jdbc;
@@ -105,6 +106,21 @@ class TenantCatalogService implements TenantCatalogApplication, CatalogOrderRead
                         row.getString("name"), row.getBigDecimal("unit_price"), row.getString("currency")))
                 .optional()
                 .orElseThrow(TenantCatalogService::unavailableSku);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean lockOwnedSku(long merchantId, long skuId) {
+        return jdbc.sql("""
+                select id from catalog_skus
+                where merchant_id = :merchantId and id = :skuId
+                for key share
+                """)
+                .param("merchantId", merchantId)
+                .param("skuId", skuId)
+                .query(Long.class)
+                .optional()
+                .isPresent();
     }
 
     private static void validateOffer(BigDecimal unitPrice, String currency) {
