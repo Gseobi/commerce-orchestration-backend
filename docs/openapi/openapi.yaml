@@ -8,8 +8,8 @@ info:
 
     Auth, Orders, and Admin Recovery paths are the implemented demo-mode APIs.
     They require APP_SECURITY_MODE=demo with a local/test profile. Default disabled
-    mode denies business access. OIDC mode exposes merchant-scoped store, order detail, and settlement dead-letter reads
-    with READ membership and merchant order creation, pre-payment cancellation, and settlement dead-letter requeue with WRITE membership.
+    mode denies business access. OIDC mode exposes merchant-scoped store, order detail, settlement dead-letter,
+    and settlement notification manual-review reads with READ membership and merchant order creation, pre-payment cancellation, and settlement dead-letter requeue with WRITE membership.
     Legacy Orders/Admin/Auth paths stay denied. No production IdP connection is claimed.
 
     This document describes only currently implemented endpoints. Future scope
@@ -35,6 +35,8 @@ tags:
     description: OIDC-only merchant-scoped order detail, creation, and pre-payment cancellation.
   - name: Merchant Settlement Recovery
     description: OIDC-only settlement dead-letter query and requeue.
+  - name: Merchant Settlement Notifications
+    description: OIDC-only settlement notification manual review.
 paths:
   /api/merchants/{merchantId}/stores/{storeId}:
     get:
@@ -221,6 +223,47 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiResponseError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/merchants/{merchantId}/settlement-notifications/manual-review:
+    get:
+      tags: [Merchant Settlement Notifications]
+      summary: List merchant settlement notifications awaiting manual review
+      description: |
+        OIDC mode only. Requires active READ membership. The response includes only
+        eligible tenant settlement notifications, up to 100 per page in ascending
+        notification ID order. Use nextAfterNotificationId to continue. A null cursor
+        means no additional row was found. This action does not deliver notifications.
+      operationId: listMerchantSettlementNotificationsForManualReview
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - name: afterNotificationId
+          in: query
+          description: Exclusive cursor; zero starts the list.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Page of scoped notification review entries, possibly empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseTenantNotificationManualReviewPage'
+        '400':
+          description: Invalid path ID or cursor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
   /api/merchants/{merchantId}/settlement-dead-letters:
@@ -912,6 +955,34 @@ components:
                   outboxId: {type: integer, format: int64}
                   version: {type: integer, format: int64}
                   failureCode: {type: string, nullable: true}
+    ApiResponseTenantNotificationManualReviewPage:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [entries, nextAfterNotificationId]
+              properties:
+                entries:
+                  type: array
+                  maxItems: 100
+                  items:
+                    $ref: '#/components/schemas/TenantNotificationManualReviewEntry'
+                nextAfterNotificationId: {type: integer, format: int64, nullable: true}
+    TenantNotificationManualReviewEntry:
+      type: object
+      required: [notificationId, orderId, failureCode, createdAt, lastAttemptAt, updatedAt]
+      properties:
+        notificationId: {type: integer, format: int64}
+        orderId: {type: integer, format: int64}
+        failureCode:
+          type: string
+          enum: [DELIVERY_LEASE_EXPIRED, DELIVERY_OUTCOME_UNKNOWN, DELIVERY_RECIPIENT_INACTIVE, DELIVERY_RECIPIENT_MISSING, DELIVERY_REJECTED, DELIVERY_RETRY_EXHAUSTED, DELIVERY_UNCLASSIFIED]
+        createdAt: {type: string, example: '2026-01-01T10:00:00'}
+        lastAttemptAt: {type: string, nullable: true, example: '2026-01-01T10:01:00'}
+        updatedAt: {type: string, example: '2026-01-01T10:02:00'}
     ApiResponseTenantOrderView:
       allOf:
         - $ref: '#/components/schemas/ApiResponseBase'
