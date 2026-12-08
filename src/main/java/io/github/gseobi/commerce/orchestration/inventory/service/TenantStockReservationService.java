@@ -74,6 +74,16 @@ class TenantStockReservationService implements TenantStockReservations {
     }
 
     @Override
+    public boolean hasActiveReservation(long merchantId, long orderId, List<Demand> expected) {
+        validateScope(merchantId, orderId);
+        var sorted = normalize(expected);
+        return lockBatch(merchantId, orderId)
+                .filter(batch -> batch.state() == State.RESERVED)
+                .map(batch -> reservedDemand(merchantId, orderId).equals(sorted))
+                .orElse(false);
+    }
+
+    @Override
     public boolean release(long merchantId, long orderId) {
         return settle(merchantId, orderId, State.RELEASED);
     }

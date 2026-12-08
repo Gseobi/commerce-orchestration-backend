@@ -11,6 +11,9 @@ public interface TenantStockReservations {
      */
     void reserve(long merchantId, long storeId, long orderId, List<Demand> demands);
 
+    /** Locks the reservation and checks that it covers all expected order-line quantities. */
+    boolean hasActiveReservation(long merchantId, long orderId, List<Demand> expected);
+
     /** Returns false for no reservation or an already released reservation. */
     boolean release(long merchantId, long orderId);
 

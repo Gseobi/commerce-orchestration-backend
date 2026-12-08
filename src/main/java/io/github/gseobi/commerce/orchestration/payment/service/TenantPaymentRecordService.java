@@ -4,7 +4,9 @@ import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
 import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalRecords;
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentRecords;
+import io.github.gseobi.commerce.orchestration.payment.entity.PaymentStatus;
 import java.math.BigDecimal;
+import java.sql.Types;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -55,8 +57,19 @@ class TenantPaymentRecordService implements TenantPaymentRecords, TenantPaymentA
     @Transactional(propagation = Propagation.MANDATORY)
     public void approveReady(long merchantId, long orderId, long paymentId, BigDecimal amount,
                              String providerTransactionId) {
+        finishReady(merchantId, orderId, paymentId, amount, PaymentStatus.APPROVED, providerTransactionId);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void failReady(long merchantId, long orderId, long paymentId, BigDecimal amount) {
+        finishReady(merchantId, orderId, paymentId, amount, PaymentStatus.FAILED, null);
+    }
+
+    private void finishReady(long merchantId, long orderId, long paymentId, BigDecimal amount,
+                             PaymentStatus status, String providerTransactionId) {
         int updated = jdbc.sql("""
-                update payments set status = 'APPROVED', provider_transaction_id = :reference,
+                update payments set status = :nextStatus, provider_transaction_id = :reference,
                     updated_at = statement_timestamp(), version = version + 1
                 where ownership_mode = 'TENANT' and merchant_id = :merchantId
                     and order_id = :orderId and id = :paymentId and amount = :amount
@@ -66,7 +79,8 @@ class TenantPaymentRecordService implements TenantPaymentRecords, TenantPaymentA
                 .param("orderId", orderId)
                 .param("paymentId", paymentId)
                 .param("amount", amount)
-                .param("reference", providerTransactionId)
+                .param("nextStatus", status.name())
+                .param("reference", providerTransactionId, Types.VARCHAR)
                 .update();
         if (updated != 1) {
             throw new BusinessException(ErrorCode.PAYMENT_FAILED);

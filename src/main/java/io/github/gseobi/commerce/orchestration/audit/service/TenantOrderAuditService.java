@@ -27,6 +27,12 @@ class TenantOrderAuditService implements TenantOrderAuditRecorder {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
+    public void recordPaymentFailed(long merchantId, long orderId) {
+        record(merchantId, orderId, "TENANT_PAYMENT_FAILED", "Verified definitive payment failure recorded.");
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
     public void recordSettlementRequeued(long merchantId, long orderId, long outboxId, long deadLetterVersion,
             String actorId) {
         record(merchantId, orderId, "TENANT_SETTLEMENT_REQUEUED",

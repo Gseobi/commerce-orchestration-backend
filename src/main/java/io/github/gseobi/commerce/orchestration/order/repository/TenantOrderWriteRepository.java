@@ -134,31 +134,25 @@ public class TenantOrderWriteRepository {
                 update orders set status = 'PAYMENT_PENDING', updated_at = statement_timestamp()
                 where ownership_mode = 'TENANT' and merchant_id = :merchantId and id = :orderId
                     and store_id is not null and status = 'CREATED'
-                    and not exists (
-                        select 1 from tenant_order_lines line
-                        where line.merchant_id = orders.merchant_id and line.order_id = orders.id
-                    )
                 """)
                 .param("merchantId", merchantId)
                 .param("orderId", orderId)
                 .update();
     }
 
-    public int markPaid(long merchantId, long orderId, BigDecimal amount, String currency) {
+    public int applyPaymentOutcome(long merchantId, long orderId, BigDecimal amount, String currency,
+                                   boolean approved) {
         return jdbc.sql("""
-                update orders set status = 'PAID', updated_at = statement_timestamp()
+                update orders set status = :nextStatus, updated_at = statement_timestamp()
                 where ownership_mode = 'TENANT' and merchant_id = :merchantId and id = :orderId
                     and store_id is not null and status = 'PAYMENT_PENDING'
                     and total_amount = :amount and currency = :currency
-                    and not exists (
-                        select 1 from tenant_order_lines line
-                        where line.merchant_id = orders.merchant_id and line.order_id = orders.id
-                    )
                 """)
                 .param("merchantId", merchantId)
                 .param("orderId", orderId)
                 .param("amount", amount)
                 .param("currency", currency)
+                .param("nextStatus", approved ? "PAID" : "FAILED")
                 .update();
     }
 }
