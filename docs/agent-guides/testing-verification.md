@@ -88,3 +88,30 @@ Verification
 Skipped
 - docker compose logs kafka --tail=100: documentation-only change라서 실행하지 않음
 ```
+
+## 변경 범위별 GitHub Actions
+
+| 변경 범위 | 자동 검증 |
+|---|---|
+| README, HELP, AGENTS, PR 템플릿과 `docs/`의 Markdown·PNG·PDF·Drawio만 변경 | PR 워크플로 제외. 실행할 수 있는 SQL과 OpenAPI YAML은 전체 검증을 유지합니다. |
+| 모듈 Java 코드 변경 | 변경 모듈과 Spring Modulith의 직접·간접 호출 모듈을 선택합니다. 앱 기동·모듈 구조 테스트와 해당 모듈의 단위·통합 테스트를 실행합니다. |
+| 기존 단위 테스트만 변경 | 변경된 테스트와 모듈 구조 테스트를 실행합니다. PostgreSQL·Kafka는 시작하지 않습니다. |
+| 기존 통합 테스트만 변경 | 모듈 구조 테스트와 변경된 통합 테스트를 실행합니다. |
+| Flyway, 공통 코드, 설정·Compose, 워크플로·빌드, 공용 테스트 fixture 또는 분류되지 않은 변경 | 전체 컴파일·단위 테스트와 PostgreSQL·Kafka 통합 테스트를 실행합니다. |
+| PR 병합 후 push | PR 검증을 반복 실행하지 않습니다. 필요 시 Actions의 CI에서 **Run workflow**로 선택한 브랜치를 전체 검증합니다. |
+
+PR 검증은 GitHub의 병합 후보 커밋에 실행합니다. 기존 PR의 새 커밋은 이전 실행을 취소합니다.
+테스트들은 러너 하나에서 범위별로 선택해 실행하고, 필요한 경우에만 Testcontainers를 기동합니다.
+실패 시 XML과 HTML 리포트를 3일 보관합니다. 선택한 테스트가 실행되지 않거나 결과에
+실패·오류·스킵이 포함되면 검증을 실패 처리합니다. Actions Summary에서 선택 범위를 확인합니다.
+
+새 통합 테스트를 추가하거나 이름을 바꾸면 `scripts/ci_scope.py`의 소유 모듈을 함께 갱신합니다.
+목록과 테스트 파일이 일치하지 않으면 전체 검증으로 전환합니다. 선택 규칙은 다음 명령으로 확인합니다.
+
+```bash
+python3 -m unittest discover -s scripts -p test_ci_scope.py
+```
+
+문서 PR까지 CI 상태를 필수 조건으로 요구하는 브랜치 보호를 도입하는 경우 이 경로 필터를
+먼저 재검토합니다. GitHub의 PR 경로 필터는 큰 diff에 제한이 있으므로, 경로 필터 결과를
+신뢰하기 어려운 대형 PR은 Actions에서 해당 브랜치를 전체 검증합니다.
