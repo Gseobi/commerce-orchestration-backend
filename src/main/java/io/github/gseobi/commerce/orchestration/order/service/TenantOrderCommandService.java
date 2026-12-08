@@ -3,6 +3,8 @@ package io.github.gseobi.commerce.orchestration.order.service;
 import io.github.gseobi.commerce.orchestration.catalog.api.CatalogOrderRead;
 import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
 import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
+import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockReservations;
+import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockReservations.Demand;
 import io.github.gseobi.commerce.orchestration.merchant.api.OrderStoreAccess;
 import io.github.gseobi.commerce.orchestration.order.api.CreateTenantLineOrderCommand;
 import io.github.gseobi.commerce.orchestration.order.api.CreateTenantOrderCommand;
@@ -33,6 +35,7 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
 
     private final OrderStoreAccess stores;
     private final CatalogOrderRead catalog;
+    private final TenantStockReservations inventory;
     private final TenantOrderWriteRepository orders;
     private final TenantOrderQuery query;
 
@@ -113,6 +116,8 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
 
         long orderId = inserted.orElseThrow();
         lines.forEach(line -> orders.insertLine(merchantId, orderId, line));
+        inventory.reserve(merchantId, command.storeId(), orderId,
+                lines.stream().map(line -> new Demand(line.skuId(), line.quantity())).toList());
         return new TenantLineOrderView(query.getOrder(merchantId, orderId), lines);
     }
 
@@ -176,7 +181,9 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
     public TenantOrderView cancelCreated(Long merchantId, Long orderId) {
         requirePositive(merchantId);
         requirePositive(orderId);
-        orders.cancelCreated(merchantId, orderId);
+        if (orders.cancelCreated(merchantId, orderId) == 1) {
+            inventory.release(merchantId, orderId);
+        }
         TenantOrderView order = query.getOrder(merchantId, orderId);
         if (!OrderStatus.CANCELLED.name().equals(order.status())) {
             throw new BusinessException(ErrorCode.INVALID_ORDER_STATE);
