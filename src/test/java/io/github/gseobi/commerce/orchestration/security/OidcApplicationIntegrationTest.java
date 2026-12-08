@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -11,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import io.github.gseobi.commerce.orchestration.auth.controller.AuthController;
 import io.github.gseobi.commerce.orchestration.integration.TestcontainersIntegrationSupport;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantApplication;
+import io.github.gseobi.commerce.orchestration.merchant.api.MerchantMembershipInvitations;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantRegistrationCommand;
 import io.github.gseobi.commerce.orchestration.merchant.api.StoreRegistrationCommand;
 import io.github.gseobi.commerce.orchestration.merchant.api.StoreView;
@@ -47,6 +49,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
     private static final TestJwksServer FIXTURE = fixture();
+    private static final String INVITATION_PATH = "/api/merchants/{merchantId}/membership-invitations/accept";
 
     @Autowired
     private MockMvc mvc;
@@ -54,6 +57,8 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
     private ApplicationContext context;
     @Autowired
     private MerchantApplication merchants;
+    @Autowired
+    private MerchantMembershipInvitations invitations;
     @Autowired
     private MerchantMembershipRepository memberships;
     @Autowired
@@ -593,6 +598,102 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
         mvc.perform(get(target).header("Authorization", token)).andExpect(status().isForbidden());
         assertThat(jdbc.queryForObject("select status from notification_events where id = ?", String.class, notificationId))
                 .isEqualTo("MANUAL_INTERVENTION_REQUIRED");
+    }
+
+    @Test
+    void oidcInviteeCanAcceptWithoutMembershipAndOnlyReceivesTheIssuedRole() throws Exception {
+        StoreView store = store("FIRST");
+        var issuer = member(store, "issuer", MembershipRole.OPERATOR);
+        String jwt = FIXTURE.token(FIXTURE.claims().claim("roles", java.util.List.of("OPERATOR", "ROLE_ADMIN"))
+                .build(), FIXTURE.key, "at+jwt");
+        String recipient = TrustedActorResolver.actorId(FIXTURE.issuer(), "actor-1");
+        var invitation = invitations.issue(store.merchantId(), issuer.getActorId(), recipient,
+                MerchantMembershipInvitations.Role.VIEWER).orElseThrow();
+        String body = "{\"token\":\"" + invitation.token() + "\"}";
+
+        mvc.perform(get(path(store)).header("Authorization", "Bearer " + jwt))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(INVITATION_PATH, store.merchantId()).header("Authorization", "Bearer " + jwt)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isNoContent()).andExpect(content().string(""))
+                .andExpect(header().string("Cache-Control", "no-store"));
+        mvc.perform(get(path(store)).header("Authorization", "Bearer " + jwt))
+                .andExpect(status().isOk());
+        assertThat(memberships.findByMerchantIdAndActorIdAndActiveTrue(store.merchantId(), recipient)
+                .orElseThrow().getRole()).isEqualTo(MembershipRole.VIEWER);
+
+        var replay = mvc.perform(post(INVITATION_PATH, store.merchantId()).header("Authorization", "Bearer " + jwt)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"))
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(replay).doesNotContain(invitation.token(), jwt, recipient);
+    }
+
+    @Test
+    void invitationRequestRejectsUntrustedActorsForeignTenantsAndRevokedIssuer() throws Exception {
+        StoreView first = store("FIRST");
+        StoreView second = store("SECOND");
+        var issuer = member(first, "issuer", MembershipRole.OPERATOR);
+        String recipient = TrustedActorResolver.actorId(FIXTURE.issuer(), "actor-1");
+        var invitation = invitations.issue(first.merchantId(), issuer.getActorId(), recipient,
+                MerchantMembershipInvitations.Role.VIEWER).orElseThrow();
+        String body = "{\"token\":\"" + invitation.token() + "\"}";
+        String validJwt = FIXTURE.token();
+        String outsiderJwt = FIXTURE.token(
+                FIXTURE.claims().subject("outsider").claim("actorId", recipient).claim("role", "OPERATOR").build(),
+                FIXTURE.key, "at+jwt");
+
+        var wrongActor = mvc.perform(post(INVITATION_PATH, first.merchantId())
+                        .header("Authorization", "Bearer " + outsiderJwt).header("X-Actor-Id", recipient)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"))
+                .andReturn().getResponse().getContentAsString();
+        var wrongMerchant = mvc.perform(post(INVITATION_PATH, second.merchantId())
+                        .header("Authorization", "Bearer " + validJwt)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden()).andReturn().getResponse().getContentAsString();
+        assertThat(wrongMerchant).isEqualTo(wrongActor).doesNotContain(invitation.token(), recipient);
+
+        issuer.revoke();
+        memberships.saveAndFlush(issuer);
+        var revokedIssuer = mvc.perform(post(INVITATION_PATH, first.merchantId())
+                        .header("Authorization", "Bearer " + validJwt)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden()).andReturn().getResponse().getContentAsString();
+        assertThat(revokedIssuer).isEqualTo(wrongActor);
+    }
+
+    @Test
+    void invitationRouteRequiresOidcPostAndFixedBadRequestResponses() throws Exception {
+        String body = "{\"token\":\"fake\"}";
+        mvc.perform(post(INVITATION_PATH, 1).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")));
+        for (String invalid : java.util.List.of(FIXTURE.token(FIXTURE.claims().build(), FIXTURE.key, "JWT"),
+                FIXTURE.token(FIXTURE.claims().audience("other-api").build(), FIXTURE.key, "at+jwt"))) {
+            mvc.perform(post(INVITATION_PATH, 1).header("Authorization", "Bearer " + invalid)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        String authorization = "Bearer " + FIXTURE.token();
+        mvc.perform(get(INVITATION_PATH, 1).header("Authorization", authorization))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/merchants/1/membership-invitations").header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+
+        var malformed = mvc.perform(post(INVITATION_PATH, 1).header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"token\":\"excluded-input\",\"role\":\"OPERATOR\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(malformed).doesNotContain("excluded-input", "OPERATOR");
+        mvc.perform(post(INVITATION_PATH, "invalid-id").header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("BAD_REQUEST"));
     }
 
     private long notificationIntent(StoreView store, long orderId, String status, String failureCode) {

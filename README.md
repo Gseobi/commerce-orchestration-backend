@@ -14,7 +14,7 @@ Spring Boot 기반 commerce orchestration backend입니다.
 
 | 영역 | 제공 범위 |
 |---|---|
-| 가맹점 API | OIDC로 스토어·주문 헤더·정산 DLQ를 조회하고 주문을 생성·결제 전 취소하거나 정산 DLQ를 재등록합니다. 조회는 READ, 변경은 WRITE membership을 확인합니다. |
+| 가맹점 API | OIDC로 스토어·주문 헤더·정산 DLQ를 조회하고 주문을 생성·결제 전 취소하거나 정산 DLQ를 재등록합니다. 조회는 READ, 변경은 WRITE membership을 확인합니다. [Membership 초대 수락](docs/productization/tenant-invitation-http-contract.md)은 OIDC로 확인된 수신자에게 열려 있습니다. |
 | 정산·알림 | 승인 후 내부 정산 요청과 알림 intent를 만들고, 재전달의 중복을 방지합니다. 알림은 수신처 UUID를 고정하고 전달 직전에 활성 상태를 다시 확인합니다. 발송 경계는 테스트용 어댑터로 검증했습니다. |
 | 가맹점 운영 | 내부 초기 운영자 등록·회수와 변경 감사를 지원합니다. 수신처와 제공자 credential은 가맹점 범위의 참조로 관리합니다. |
 

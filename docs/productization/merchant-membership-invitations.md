@@ -3,8 +3,8 @@
 [가맹점 초기 등록·회수](merchant-membership-lifecycle.md)에 이어, 내부
 `MerchantMembershipInvitations`가 활성 가맹점의 `VIEWER` 또는 `OPERATOR` 초대를 처리합니다.
 발급은 운영 승인을 받은 내부 호출에서 같은 가맹점의 활성 OPERATOR만 할 수 있습니다.
-가맹점과 대상 actor의 검증된 내부 식별자를 전달합니다. 공개 발급·수락 HTTP와 토큰 전달
-수단, 실제 IdP 연결은 후속 범위입니다.
+가맹점과 대상 actor의 검증된 내부 식별자를 전달합니다. [OIDC 수락 HTTP](tenant-invitation-http-contract.md)에서 내부 수락 계약을
+사용합니다. 공개 발급 HTTP, 토큰 전달 수단과 실제 IdP 연결은 후속 범위입니다.
 
 - 발급 시 서버가 난수 32바이트를 생성하고 URL-safe Base64 토큰으로 한 번 반환합니다.
   V20 테이블에는 SHA-256 digest와 초대 범위, 역할, 발급자, 24시간 만료 시각만 저장합니다.

@@ -13,6 +13,7 @@ import io.github.gseobi.commerce.orchestration.auth.controller.AuthController;
 import io.github.gseobi.commerce.orchestration.config.AppSecurityProperties;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantAccessApplication;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantApplication;
+import io.github.gseobi.commerce.orchestration.merchant.api.MerchantMembershipInvitations;
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderCommands;
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderQuery;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,7 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class SecurityModeTest {
+    private static final String ACCEPT_INVITATION = "/api/merchants/1/membership-invitations/accept";
     private final WebApplicationContextRunner runner = new WebApplicationContextRunner()
             .withUserConfiguration(Bootstrap.class);
 
@@ -46,6 +48,9 @@ class SecurityModeTest {
             mvc.perform(get("/api/merchants/1/settlement-notifications/manual-review"))
                     .andExpect(status().isUnauthorized());
             mvc.perform(post("/api/merchants/1/orders")).andExpect(status().isUnauthorized());
+            mvc.perform(post(ACCEPT_INVITATION)).andExpect(status().isUnauthorized());
+            assertThat(context).doesNotHaveBean(MerchantMembershipInvitationController.class);
+            verifyNoInteractions(context.getBean(MerchantMembershipInvitations.class));
         });
     }
 
@@ -101,7 +106,11 @@ class SecurityModeTest {
                     mvc.perform(get("/api/merchants/1/settlement-notifications/manual-review")
                                     .header("Authorization", "Bearer " + token))
                             .andExpect(status().isForbidden());
-                    assertThat(context).doesNotHaveBean(MerchantStoreController.class)
+                    mvc.perform(post(ACCEPT_INVITATION).header("Authorization", "Bearer " + token))
+                            .andExpect(status().isForbidden());
+                    verifyNoInteractions(context.getBean(MerchantMembershipInvitations.class));
+                    assertThat(context).doesNotHaveBean(MerchantMembershipInvitationController.class)
+                            .doesNotHaveBean(MerchantStoreController.class)
                             .doesNotHaveBean(MerchantOrderController.class)
                             .doesNotHaveBean(MerchantRequestAccessAdapter.class);
                 });
@@ -160,7 +169,7 @@ class SecurityModeTest {
     @Import({SecurityConfig.class, OidcSecurityConfig.class, JwtTokenProvider.class, JwtAuthenticationFilter.class,
             AuthController.class, RequestTraceFilter.class, RestAuthenticationEntryPoint.class,
             RestAccessDeniedHandler.class, MerchantStoreController.class, MerchantOrderController.class,
-            MerchantRequestAccessAdapter.class})
+            MerchantRequestAccessAdapter.class, MerchantMembershipInvitationController.class})
     static class Bootstrap {
         @Bean
         ObjectMapper objectMapper() {
@@ -170,6 +179,11 @@ class SecurityModeTest {
         @Bean
         MerchantApplication merchants() {
             return mock(MerchantApplication.class);
+        }
+
+        @Bean
+        MerchantMembershipInvitations invitations() {
+            return mock(MerchantMembershipInvitations.class);
         }
 
         @Bean
