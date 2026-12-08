@@ -2,7 +2,8 @@
         allowedDependencies = {
                 "common",
                 "common::error",
-                "config"
+                "config",
+                "merchant::api"
         }
 )
 package io.github.gseobi.commerce.orchestration.payment;
