@@ -4,7 +4,7 @@
 
 이 문서는 이 프로젝트에서 AI Agent를 단순 코드 생성기가 아니라, 반복 구현 초안, 테스트 보강 아이디어, 문서 초안, 정합성 점검을 돕는 productivity tool로 활용했다는 점을 설명합니다.
 
-백엔드 문제 정의, architecture boundary, 구현 범위, 검증 기준은 개발자가 직접 통제했습니다. 이 프로젝트는 AI가 무비판적으로 생성한 결과물이 아니라, 명시적인 작업 규칙 아래에서 code, tests, docs, OpenAPI, claim consistency를 함께 검토하며 정리한 포트폴리오 프로젝트입니다.
+백엔드 문제 정의, architecture boundary, 구현 범위, 검증 기준은 개발자가 직접 통제했습니다. 사내 레거시 AX 전환을 PM 역할부터 개발까지 주도한 경험을 바탕으로, 이커머스 제품화 과정에서도 명시적인 작업 규칙 아래 코드·테스트·문서·OpenAPI의 정합성을 함께 검토합니다.
 
 ## Human-owned Decisions / 개발자가 직접 통제한 결정
 

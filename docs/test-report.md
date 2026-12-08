@@ -2,8 +2,8 @@
 
 ## Latest Baseline / 최신 기준
 
-현재 구현 상태는 [Project Status](project-status.md), 이번 전체 재실행 결과는
-[HB3c-4 검증 보고서](verification/tenant-payment-approval-test-report.md)를 기준으로 확인합니다.
+현재 구현 상태는 [Project Status](project-status.md), V26의 최신 검증 근거와 PC에서
+남은 실행은 [V26 회귀 검증 보고서](verification/v26-regression-test-report.md)에서 확인합니다.
 아래 reliability/observability 및 delivery별 결과는 당시 검증 기록입니다.
 과거 명령·테스트 수를 현재 전체 suite 수나 성능 개선 수치로 해석하지 않습니다.
 
