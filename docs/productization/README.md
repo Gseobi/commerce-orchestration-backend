@@ -21,6 +21,8 @@
 
 ### Current and verified
 
+최신 기준점과 단계별 구현·검증 결과는 [SaaS 진척도와 검증 현황](saas-progress.md)에서 확인합니다.
+
 - 주문 생성과 주문 후 orchestration 진입점
 - 결제 승인 멱등성 및 mock provider timeout unknown 상태 기록
 - 정산 실패 시 결제 취소 보상
@@ -41,14 +43,14 @@
 
 ### Not implemented
 
-- store GET 외 HTTP tenant 적용과 기존 주문/결제/알림/outbox 데이터의 tenant 격리
+- 이미 공개된 OIDC 경로의 범위를 넘어서는 테넌트 HTTP와 외부 시스템 연결
 - 상품, 옵션, SKU, 주문 라인
 - 재고 원장, 예약, 차감, 해제, 부족 알림
 - 실제 PG credential 관리와 provider별 production adapter
 - 실제 환불/부분 환불과 provider callback 처리
 - 사업자별 영업 시간과 복구 정책
 - 배송, 택배사 접수, 송장, 배송 추적
-- 실제 IdP production 연결, membership 관리 API (자체 비밀번호 저장소는 선택하지 않음)
+- 실제 IdP production 연결과 공개 발급·취소를 포함한 membership 관리 API
 - dashboard/alert rule과 legacy·알림의 장기 `PROCESSING` 자동 복구
 
 ## 4. Target Module Map
@@ -101,9 +103,9 @@ Current progress:
 - disabled/demo/oidc mode 분리와 legacy HTTP 접근 차단
 - 읽기 전용 store HTTP slice와 `merchant::api` READ membership adapter
 
-아직 구현하지 않은 범위는 추가 HTTP tenant 적용, 실제 IdP production 연결 및 membership 관리 API,
-결제/알림/outbox 등의 전체 owner-aware 하위 거래 계약과 event 전파입니다.
-주문 자체의 내부 조회·생성·결제 전 취소는 구현했지만 SaaS HTTP에는 공개하지 않았습니다.
+OIDC에서 권한을 확인한 가맹점 운영 경로는 주문 상세·생성·결제 전 취소, 정산 DLQ 조회·재등록,
+알림 수동 검토 조회입니다. OIDC 초대 수락과 내부 초대 취소도 구현했습니다.
+실제 IdP production 연결, 공개 발급·취소, 전체 하위 거래의 소유권 전파는 후속 범위입니다.
 
 1. merchant/store 모델, 활성 상태, timezone, 기본 운영 정책
 2. production identity/RBAC 설계와 merchant membership
@@ -248,8 +250,8 @@ HB3a [내부 주문 조회](tenant-order-read-boundary.md)와 HB3b [내부 생�
 [가맹점 정산 요청](../flows/tenant-settlement-request.md)은 승인 트랜잭션에서 outbox를 적재하고 Kafka를 통해 내부 정산 요청을 생성합니다. V12 relay는 만료된 lease를 회수합니다.
 실제 provider 검증, 가맹점 결제 HTTP, 알림 전달, 지급·대사는 후속 범위입니다. V13은 새 가맹점 정산 요청과 알림 intent를 같은 트랜잭션에 저장합니다. 가맹점 정산 DLQ 조회·재등록은 OIDC 운영자 HTTP로 제공합니다. 내부 재등록은 가맹점과 이벤트 버전을 확인하며, 운영자 호출은 WRITE 권한 확인 후 성공 감사를 같은 트랜잭션에 기록합니다.
 [진척도와 후속 작업](saas-progress.md)에서 로드맵 달성률과 다음 PR 순서를 확인할 수 있습니다.
-SaaS 주문 생성 API는 아직 공개하지 않습니다.
 [제품 완성도 점검](product-readiness-review.md)에 모듈별 남은 설계, 트레이드오프와 release blocker를 정리합니다.
-catalog/inventory/payment/shipping은 P0의 tenant foundation이 완료된 이후 시작합니다.
+검증된 가맹점과 주문 경계를 활용하는 내부 카탈로그·결제 구성은 분리해 진행합니다.
+주문 라인·재고와 배송의 공개 경로는 각 단계의 계약 및 소유권 검증을 선행합니다.
 
 실행 절차는 [Module Delivery Playbook](module-delivery-playbook.md)을 따릅니다.
