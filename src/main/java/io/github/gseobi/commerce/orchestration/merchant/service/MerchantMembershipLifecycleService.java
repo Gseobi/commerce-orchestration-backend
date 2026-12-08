@@ -96,17 +96,18 @@ class MerchantMembershipLifecycleService implements MerchantMembershipLifecycle,
                     join merchant_memberships issuer on issuer.merchant_id = invitation.merchant_id
                         and issuer.actor_id = invitation.issued_by
                     where invitation.merchant_id = :merchantId and invitation.target_actor_id = :actorId
-                        and invitation.accepted_at is null and invitation.expires_at > statement_timestamp()
+                        and invitation.accepted_at is null and invitation.cancelled_at is null
+                        and invitation.expires_at > statement_timestamp()
                         and issuer.active and issuer.role = 'OPERATOR'
                 )
-                returning expires_at
+                returning id, expires_at
                 """)
                 .param("merchantId", merchantId)
                 .param("issuedBy", requestedBy)
                 .param("actorId", targetActorId)
                 .param("role", role.name())
                 .param("digest", invitationDigest(token))
-                .query((row, index) -> new IssuedInvitation(token,
+                .query((row, index) -> new IssuedInvitation(row.getLong("id"), token,
                         row.getObject("expires_at", OffsetDateTime.class).toInstant()))
                 .optional();
     }
@@ -125,7 +126,8 @@ class MerchantMembershipLifecycleService implements MerchantMembershipLifecycle,
                 from merchant_memberships issuer
                 where invitation.merchant_id = :merchantId and invitation.target_actor_id = :actorId
                     and invitation.token_digest = :digest
-                    and invitation.accepted_at is null and invitation.expires_at > statement_timestamp()
+                    and invitation.accepted_at is null and invitation.cancelled_at is null
+                    and invitation.expires_at > statement_timestamp()
                     and issuer.merchant_id = invitation.merchant_id and issuer.actor_id = invitation.issued_by
                     and issuer.active and issuer.role = 'OPERATOR'
                 returning invitation.issued_by, invitation.target_role
@@ -145,6 +147,25 @@ class MerchantMembershipLifecycleService implements MerchantMembershipLifecycle,
                 new MerchantMembership(merchantId, verifiedActorId, invitation.role()));
         recordAudit(membership, invitation.issuedBy(), "INVITATION_ACCEPTED");
         return true;
+    }
+
+    @Override
+    public boolean cancel(long merchantId, String requestedBy, long invitationId) {
+        validateScope(merchantId, requestedBy, requestedBy);
+        if (!lockActiveMerchant(merchantId) || !isActiveOperator(merchantId, requestedBy)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+
+        return jdbc.sql("""
+                update merchant_membership_invitations
+                set cancelled_at = statement_timestamp(), cancelled_by = :requestedBy
+                where merchant_id = :merchantId and id = :invitationId
+                    and accepted_at is null and cancelled_at is null and expires_at > statement_timestamp()
+                """)
+                .param("merchantId", merchantId)
+                .param("invitationId", invitationId)
+                .param("requestedBy", requestedBy)
+                .update() == 1;
     }
 
     private static byte[] invitationDigest(String token) {

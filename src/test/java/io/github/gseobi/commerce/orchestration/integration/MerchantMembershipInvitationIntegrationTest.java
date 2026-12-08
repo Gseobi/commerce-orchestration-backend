@@ -140,6 +140,72 @@ class MerchantMembershipInvitationIntegrationTest extends TestcontainersIntegrat
         assertThat(invitationAudits(merchant)).isOne();
     }
 
+    @Test
+    void cancellationIsScopedAuditedAndAllowsReplacementWithoutReusingTheOldToken() {
+        long merchant = register("FIRST");
+        long otherMerchant = register("SECOND");
+        var viewer = invitations.issue(merchant, ISSUER, OTHER, VIEWER).orElseThrow();
+        assertThat(invitations.accept(merchant, OTHER, viewer.token())).isTrue();
+        var issued = invitations.issue(merchant, ISSUER, TARGET, VIEWER).orElseThrow();
+
+        assertThatThrownBy(() -> invitations.cancel(merchant, OTHER, issued.invitationId()))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+        assertThat(invitations.cancel(otherMerchant, ISSUER, issued.invitationId())).isFalse();
+        assertThat(invitations.cancel(merchant, ISSUER, viewer.invitationId())).isFalse();
+        assertThat(invitations.cancel(merchant, ISSUER, issued.invitationId())).isTrue();
+        assertThat(invitations.cancel(merchant, ISSUER, issued.invitationId())).isFalse();
+        assertThat(invitations.accept(merchant, TARGET, issued.token())).isFalse();
+        assertThat(jdbc.queryForObject("""
+                select cancelled_by from merchant_membership_invitations
+                where id = ? and merchant_id = ? and cancelled_at is not null and accepted_at is null
+                """, String.class, issued.invitationId(), merchant)).isEqualTo(ISSUER);
+
+        var replacement = invitations.issue(merchant, ISSUER, TARGET, OPERATOR).orElseThrow();
+        assertThat(replacement.invitationId()).isNotEqualTo(issued.invitationId());
+        assertThat(invitations.cancel(merchant, ISSUER, issued.invitationId())).isFalse();
+        assertThat(invitations.accept(merchant, TARGET, replacement.token())).isTrue();
+    }
+
+    @Test
+    void expiredInvitationCannotBeCancelled() {
+        long merchant = register("FIRST");
+        var issued = invitations.issue(merchant, ISSUER, TARGET, VIEWER).orElseThrow();
+        jdbc.update("""
+                update merchant_membership_invitations
+                set created_at = statement_timestamp() - interval '2 days',
+                    expires_at = statement_timestamp() - interval '1 day'
+                where id = ?
+                """, issued.invitationId());
+
+        assertThat(invitations.cancel(merchant, ISSUER, issued.invitationId())).isFalse();
+        assertThat(jdbc.queryForObject("""
+                select cancelled_at is null from merchant_membership_invitations where id = ?
+                """, Boolean.class, issued.invitationId())).isTrue();
+    }
+
+    @Test
+    void concurrentAcceptanceAndCancellationProduceOnlyOneTerminalState() throws Exception {
+        long merchant = register("FIRST");
+        var issued = invitations.issue(merchant, ISSUER, TARGET, VIEWER).orElseThrow();
+
+        var start = new CompletableFuture<Void>();
+        var accepted = start.thenApplyAsync(ignored -> invitations.accept(merchant, TARGET, issued.token()));
+        var cancelled = start.thenApplyAsync(ignored -> invitations.cancel(merchant, ISSUER, issued.invitationId()));
+        start.complete(null);
+        boolean acceptedResult = accepted.get(10, TimeUnit.SECONDS);
+        boolean cancelledResult = cancelled.get(10, TimeUnit.SECONDS);
+
+        assertThat(List.of(acceptedResult, cancelledResult)).containsExactlyInAnyOrder(true, false);
+        assertThat(invitationAudits(merchant)).isEqualTo(acceptedResult ? 1L : 0L);
+        assertThat(jdbc.queryForObject("""
+                select cancelled_at is not null and accepted_at is null
+                from merchant_membership_invitations where id = ?
+                """, Boolean.class, issued.invitationId())).isEqualTo(cancelledResult);
+        assertThat(invitations.accept(merchant, TARGET, issued.token())).isFalse();
+        assertThat(invitations.cancel(merchant, ISSUER, issued.invitationId())).isFalse();
+    }
+
     private long invitationAudits(long merchant) {
         return jdbc.queryForObject("""
                 select count(*) from merchant_membership_audit
