@@ -33,3 +33,5 @@ V27은 기존 잔량/예약/이동을 변경하지 않는 두 테이블과 scope
 - 다중 SKU 실패와 감지 저장 실패의 전체 롤백
 - 타 가맹점 설정/조회/FK 차단, append-only, bounded cursor
 - V26→V27 기존 재고·이동 보존 및 임계치/감지 소급 생성 없음
+
+실제 검증 건수와 Docker 결과: [V27 검증 보고서](../verification/tenant-stock-shortage-test-report.md).
