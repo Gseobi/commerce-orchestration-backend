@@ -5,7 +5,7 @@ from ci_scope import MAIN, TEST, PACKAGE, classify
 
 class ScopeTests(unittest.TestCase):
     def test_documentation_and_diagrams_skip_gradle(self):
-        self.assertEqual(classify(["README.md", "docs/runbook.md", "docs/diagram.drawio"])["mode"], "docs")
+        self.assertEqual(classify(["README.md", "CLAUDE.md", "docs/runbook.md", "docs/diagram.drawio"])["mode"], "docs")
 
     def test_executable_operational_assets_and_mixed_prs_are_checked(self):
         for path in ("docs/sql/outbox-operations.sql", "docs/openapi/openapi.yaml",

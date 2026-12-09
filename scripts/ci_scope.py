@@ -46,7 +46,7 @@ INTEGRATION_OWNERS = {
 
 
 def is_document(path):
-    return path in {"README.md", "HELP.md", "AGENTS.md", ".github/pull_request_template.md"} or (
+    return path in {"README.md", "HELP.md", "AGENTS.md", "CLAUDE.md", ".github/pull_request_template.md"} or (
         Path(path).is_relative_to("docs") and Path(path).suffix in DOC_ASSETS
     )
 
