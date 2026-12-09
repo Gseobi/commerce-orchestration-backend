@@ -4,7 +4,8 @@
 
 - 기준 브랜치는 `main`입니다.
 - 기능 개발 브랜치는 최신 `main`에서 `codex/dev-<module>-<scope>` 형식으로 생성합니다.
-- 기능 구현은 branch에서 검증하고 PR로 `main`에 반영합니다.
+- 브랜치 형식은 도구 공통입니다. 병렬 작업과 인계는 [AI 도구 협업 기준](ai-workflow.md)을 따릅니다.
+- 기능 구현은 branch에서 검증하고 PR로 `main`에 반영합니다. 병합은 저장소 소유자가 진행합니다.
 - `main` 직접 작업은 사용자가 명시적으로 승인한 repository governance/bootstrap 작업으로 제한합니다.
 - 작업 시작 전 다음 명령으로 현재 상태를 확인합니다.
 

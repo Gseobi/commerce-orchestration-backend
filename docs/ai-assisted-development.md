@@ -6,6 +6,8 @@
 
 백엔드 문제 정의, architecture boundary, 구현 범위, 검증 기준은 개발자가 직접 통제했습니다. 사내 레거시 AX 전환을 PM 역할부터 개발까지 주도한 경험을 바탕으로, 이커머스 제품화 과정에서도 명시적인 작업 규칙 아래 코드·테스트·문서·OpenAPI의 정합성을 함께 검토합니다.
 
+병렬 작업의 역할과 검증 인계는 [AI 도구 협업 가이드](agent-guides/ai-workflow.md)를 따릅니다.
+
 ## Human-owned Decisions / 개발자가 직접 통제한 결정
 
 - Domain problem definition: 일반 CRUD 기능 수가 아니라 주문 이후 flow reliability를 중심 문제로 정의했습니다.
