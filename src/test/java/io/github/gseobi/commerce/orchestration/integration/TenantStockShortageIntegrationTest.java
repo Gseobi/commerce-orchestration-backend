@@ -3,6 +3,7 @@ package io.github.gseobi.commerce.orchestration.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.gseobi.commerce.orchestration.catalog.api.TenantCatalogApplication;
 import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
 import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
@@ -16,6 +17,7 @@ import io.github.gseobi.commerce.orchestration.merchant.api.MerchantRegistration
 import io.github.gseobi.commerce.orchestration.merchant.api.StoreRegistrationCommand;
 import io.github.gseobi.commerce.orchestration.order.api.CreateTenantOrderCommand;
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderCommands;
+import io.github.gseobi.commerce.orchestration.outbox.api.TenantStockShortageEvent;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
@@ -26,6 +28,8 @@ import java.util.function.Supplier;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -49,6 +53,7 @@ class TenantStockShortageIntegrationTest extends TestcontainersIntegrationSuppor
     @Autowired private TenantCatalogApplication catalog;
     @Autowired private MerchantApplication merchants;
     @Autowired private TenantOrderCommands orders;
+    @Autowired private ObjectMapper mapper;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PlatformTransactionManager transactions;
 
@@ -61,6 +66,8 @@ class TenantStockShortageIntegrationTest extends TestcontainersIntegrationSuppor
         reserve(tenant, first, demands);
         reserve(tenant, first, demands);
         var firstEvent = history(tenant).getFirst();
+        assertThat(outbox(tenant)).containsExactly(new TenantStockShortageEvent(tenant.merchant(),
+                tenant.store(), first, tenant.firstSku(), firstEvent.movementId(), 5, 8, 4));
         assertThat(firstEvent.orderId()).isEqualTo(first);
         assertThat(firstEvent.threshold()).isEqualTo(5);
         assertThat(firstEvent.availableBefore()).isEqualTo(8);
@@ -84,6 +91,7 @@ class TenantStockShortageIntegrationTest extends TestcontainersIntegrationSuppor
         assertThat(next.getFirst().availableAfter()).isEqualTo(6);
         assertThat(shortages.history(tenant.merchant(), tenant.store(), tenant.firstSku(),
                 next.getFirst().movementId(), 100)).isEmpty();
+        assertThat(outbox(tenant)).hasSize(2);
         assertBalance(tenant, tenant.firstSku(), 6, 0);
     }
 
@@ -111,6 +119,23 @@ class TenantStockShortageIntegrationTest extends TestcontainersIntegrationSuppor
         tx(() -> reservations.release(tenant.merchant(), second));
         reserve(tenant, order(tenant, rest), rest);
         assertThat(history(tenant)).hasSize(1);
+        assertThat(outbox(tenant)).singleElement().satisfies(event -> assertThat(event.orderId()).isEqualTo(second));
+    }
+
+    @Test
+    void sameOrderCanCrossTwoSkuThresholdsWithoutDuplicatingEitherOnReplay() {
+        Tenant tenant = tenant("SHORT-A", 2, 1);
+        shortages.configure(tenant.merchant(), tenant.store(), tenant.firstSku(), 1);
+        shortages.configure(tenant.merchant(), tenant.store(), tenant.secondSku(), 0);
+        var demands = List.of(new Demand(tenant.firstSku(), 1), new Demand(tenant.secondSku(), 1));
+        long order = order(tenant, demands);
+        reserve(tenant, order, demands);
+        reserve(tenant, order, demands);
+
+        var events = outbox(tenant);
+        assertThat(events).extracting(TenantStockShortageEvent::skuId)
+                .containsExactlyInAnyOrder(tenant.firstSku(), tenant.secondSku());
+        assertThat(events).extracting(TenantStockShortageEvent::movementId).doesNotHaveDuplicates();
     }
 
     @Test
@@ -128,6 +153,7 @@ class TenantStockShortageIntegrationTest extends TestcontainersIntegrationSuppor
             assertThat(a.get(10, TimeUnit.SECONDS)).isTrue();
             assertThat(b.get(10, TimeUnit.SECONDS)).isTrue();
         }
+        assertThat(outbox(tenant)).hasSize(1);
         assertBalance(tenant, tenant.firstSku(), 4, 4);
         assertThat(history(tenant)).singleElement().satisfies(event -> {
             assertThat(event.availableBefore()).isEqualTo(4);
@@ -153,30 +179,33 @@ class TenantStockShortageIntegrationTest extends TestcontainersIntegrationSuppor
         })).isInstanceOf(IllegalStateException.class);
         assertThat(history(tenant)).isEmpty();
         assertThat(movements(second)).isEmpty();
+        assertThat(outbox(tenant)).isEmpty();
         assertBalance(tenant, tenant.firstSku(), 4, 0);
     }
 
-    @Test
-    void historyPersistenceFailureRollsBackStockAndJournal() {
+    @ParameterizedTest
+    @ValueSource(strings = {"inventory_shortage_events", "outbox_events"})
+    void persistenceFailureRollsBackStockJournalHistoryAndOutbox(String table) {
         Tenant tenant = tenant("SHORT-A", 4, 1);
         shortages.configure(tenant.merchant(), tenant.store(), tenant.firstSku(), 2);
         var demand = List.of(new Demand(tenant.firstSku(), 2));
         long order = order(tenant, demand);
         jdbc.execute("""
                 create function fail_shortage_fixture() returns trigger language plpgsql as $$
-                begin raise exception 'synthetic history failure'; end; $$
+                begin raise exception 'synthetic persistence failure'; end; $$
                 """);
         jdbc.execute("""
-                create trigger fail_shortage_fixture before insert on inventory_shortage_events
+                create trigger fail_shortage_fixture before insert on %s
                 for each row execute function fail_shortage_fixture()
-                """);
+                """.formatted(table));
         try {
-            assertThatThrownBy(() -> reserve(tenant, order, demand)).hasStackTraceContaining("synthetic history failure");
+            assertThatThrownBy(() -> reserve(tenant, order, demand)).hasStackTraceContaining("synthetic persistence failure");
             assertBalance(tenant, tenant.firstSku(), 4, 0);
             assertThat(history(tenant)).isEmpty();
             assertThat(movements(order)).isEmpty();
+            assertThat(outbox(tenant)).isEmpty();
         } finally {
-            jdbc.execute("drop trigger fail_shortage_fixture on inventory_shortage_events");
+            jdbc.execute("drop trigger fail_shortage_fixture on " + table);
             jdbc.execute("drop function fail_shortage_fixture()");
         }
     }
@@ -334,6 +363,22 @@ class TenantStockShortageIntegrationTest extends TestcontainersIntegrationSuppor
 
     private List<TenantStockShortages.Shortage> history(Tenant tenant) {
         return shortages.history(tenant.merchant(), tenant.store(), tenant.firstSku(), 0, 100);
+    }
+
+    private List<TenantStockShortageEvent> outbox(Tenant tenant) {
+        return jdbc.query("""
+                select payload from outbox_events
+                where ownership_mode = 'TENANT' and merchant_id = ? and status = 'READY'
+                  and topic = 'commerce.tenant.stock.shortage' and event_type = 'TENANT_STOCK_SHORTAGE'
+                  and order_id = (payload::jsonb ->> 'orderId')::bigint
+                order by id
+                """, (row, index) -> {
+                    try {
+                        return mapper.readValue(row.getString("payload"), TenantStockShortageEvent.class);
+                    } catch (java.io.IOException exception) {
+                        throw new IllegalStateException(exception);
+                    }
+                }, tenant.merchant());
     }
 
     private Tenant tenant(String code, long firstStock, long secondStock) {

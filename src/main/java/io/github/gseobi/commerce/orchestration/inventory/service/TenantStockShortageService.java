@@ -2,6 +2,8 @@ package io.github.gseobi.commerce.orchestration.inventory.service;
 
 import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockShortages;
 import io.github.gseobi.commerce.orchestration.merchant.api.OrderStoreAccess;
+import io.github.gseobi.commerce.orchestration.outbox.api.TenantStockShortageEvent;
+import io.github.gseobi.commerce.orchestration.outbox.api.TenantStockShortageOutbox;
 import java.util.List;
 import java.util.OptionalLong;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 class TenantStockShortageService implements TenantStockShortages {
 
     private final OrderStoreAccess stores;
+    private final TenantStockShortageOutbox outbox;
     private final JdbcClient jdbc;
 
     @Override
@@ -89,8 +92,13 @@ class TenantStockShortageService implements TenantStockShortages {
                 where b.merchant_id = :merchantId and b.store_id = :storeId and b.sku_id = :skuId
                     and b.on_hand - b.reserved + :quantity > t.threshold
                     and b.on_hand - b.reserved <= t.threshold
+                returning threshold, available_before, available_after
                 """, merchantId, storeId, skuId).param("movementId", movementId).param("orderId", orderId)
-                .param("quantity", quantity).update();
+                .param("quantity", quantity)
+                .query((row, index) -> new TenantStockShortageEvent(merchantId, storeId, orderId, skuId,
+                        movementId, row.getLong("threshold"), row.getLong("available_before"),
+                        row.getLong("available_after")))
+                .optional().ifPresent(outbox::append);
     }
 
     private boolean lockBalance(long merchantId, long storeId, long skuId) {
