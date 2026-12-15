@@ -10,16 +10,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.gseobi.commerce.orchestration.auth.controller.AuthController;
+import io.github.gseobi.commerce.orchestration.catalog.api.TenantCatalogApplication;
 import io.github.gseobi.commerce.orchestration.integration.TestcontainersIntegrationSupport;
+import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockBalances;
+import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockShortages;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantApplication;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantMembershipInvitations;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantRegistrationCommand;
 import io.github.gseobi.commerce.orchestration.merchant.api.StoreRegistrationCommand;
 import io.github.gseobi.commerce.orchestration.merchant.api.StoreView;
-import io.github.gseobi.commerce.orchestration.merchant.entity.MerchantMembership;
 import io.github.gseobi.commerce.orchestration.merchant.entity.MembershipRole;
+import io.github.gseobi.commerce.orchestration.merchant.entity.MerchantMembership;
 import io.github.gseobi.commerce.orchestration.merchant.repository.MerchantMembershipRepository;
 import io.github.gseobi.commerce.orchestration.merchant.repository.MerchantRepository;
+import io.github.gseobi.commerce.orchestration.order.api.CreateTenantLineOrderCommand;
 import io.github.gseobi.commerce.orchestration.order.api.CreateTenantOrderCommand;
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderCommands;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
@@ -125,6 +129,38 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
         assertThat(mvc.perform(get("/api/orders/1").header("Authorization", "Bearer " + FIXTURE.token()))
                 .andReturn().getResponse().getStatus()).isEqualTo(403);
         assertThat(mvc.perform(get("/api/orders/1")).andReturn().getResponse().getStatus()).isEqualTo(401);
+    }
+
+    @Test
+    void shortageHistoryRequiresReadMembershipAndUsesExclusiveCursor(
+            @Autowired TenantCatalogApplication catalog, @Autowired TenantStockBalances balances,
+            @Autowired TenantStockShortages shortages) throws Exception {
+        var store = store("FIRST");
+        long merchant = store.merchantId();
+        long product = catalog.registerProduct(merchant, "Shirt");
+        long sku = catalog.registerSku(merchant, product, "SKU-1", new BigDecimal("10.00"), "KRW");
+        assertThat(balances.open(merchant, store.id(), sku, 2)).isTrue();
+        assertThat(shortages.configure(merchant, store.id(), sku, 1)).isTrue();
+        var order = orders.createLineOrder(merchant, java.util.UUID.randomUUID(),
+                new CreateTenantLineOrderCommand(store.id(), "fixture",
+                        java.util.List.of(new CreateTenantLineOrderCommand.Item(sku, 1))));
+        long movement = shortages.history(merchant, store.id(), sku, 0, 1).getFirst().movementId();
+        String url = path(store) + "/skus/" + sku + "/shortages";
+        String auth = "Bearer " + FIXTURE.token();
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(get(url).header("Authorization", auth)).andExpect(status().isForbidden());
+        member(store, "actor-1", MembershipRole.VIEWER);
+        mvc.perform(get(url).header("Authorization", auth).param("limit", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].orderId").value(order.order().orderId()))
+                .andExpect(jsonPath("$.data[0].availableAfter").value(1));
+        mvc.perform(get(url).header("Authorization", auth).param("afterMovementId", Long.toString(movement)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        for (String limit : java.util.List.of("0", "101", "invalid")) {
+            mvc.perform(get(url).header("Authorization", auth).param("limit", limit))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(post(url).header("Authorization", auth)).andExpect(status().isForbidden());
     }
 
     @ParameterizedTest

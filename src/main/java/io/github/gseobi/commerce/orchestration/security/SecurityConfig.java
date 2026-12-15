@@ -68,6 +68,7 @@ public class SecurityConfig {
                 .requestMatchers("/error").permitAll()
                 .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/merchants/{merchantId}/stores/{storeId}").authenticated()
+                .requestMatchers(HttpMethod.GET, MerchantStockShortageController.PATH).authenticated()
                 .requestMatchers(HttpMethod.GET, MerchantOrderController.PATH).authenticated()
                 .requestMatchers(HttpMethod.POST, MerchantOrderController.COLLECTION_PATH).authenticated()
                 .requestMatchers(HttpMethod.POST, MerchantOrderController.CANCEL_PATH).authenticated()

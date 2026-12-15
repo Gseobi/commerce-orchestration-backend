@@ -272,6 +272,60 @@ paths:
                 $ref: '#/components/schemas/ApiResponseError'
         '500':
           $ref: '#/components/responses/InternalServerError'
+  /api/merchants/{merchantId}/stores/{storeId}/skus/{skuId}/shortages:
+    get:
+      tags: [Merchant Inventory]
+      summary: List stock shortage crossings in ascending movement ID order
+      description: OIDC only. Requires active READ membership. Continue after the last movementId.
+      operationId: listMerchantStockShortages
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/StoreId'
+        - name: skuId
+          in: path
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+        - name: afterMovementId
+          in: query
+          schema: {type: integer, format: int64, minimum: 0, default: 0}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Historical snapshots, empty when no matching events exist.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        maxItems: 100
+                        items:
+                          type: object
+                          required: [movementId, orderId, threshold, availableBefore, availableAfter, createdAt]
+                          properties:
+                            movementId: {type: integer, format: int64}
+                            orderId: {type: integer, format: int64}
+                            threshold: {type: integer, format: int64}
+                            availableBefore: {type: integer, format: int64}
+                            availableAfter: {type: integer, format: int64}
+                            createdAt: {type: string, format: date-time}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
   /api/merchants/{merchantId}/settlement-notifications/manual-review:
     get:
       tags: [Merchant Settlement Notifications]
