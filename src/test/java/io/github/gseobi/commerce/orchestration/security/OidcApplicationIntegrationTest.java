@@ -1,7 +1,9 @@
 package io.github.gseobi.commerce.orchestration.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -129,6 +131,48 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
         assertThat(mvc.perform(get("/api/orders/1").header("Authorization", "Bearer " + FIXTURE.token()))
                 .andReturn().getResponse().getStatus()).isEqualTo(403);
         assertThat(mvc.perform(get("/api/orders/1")).andReturn().getResponse().getStatus()).isEqualTo(401);
+    }
+
+    @Test
+    void shortageThresholdRequiresWriteAndPreservesHistory(@Autowired TenantCatalogApplication catalog,
+            @Autowired TenantStockBalances balances, @Autowired TenantStockShortages shortages) throws Exception {
+        var store = store("FIRST");
+        long merchant = store.merchantId();
+        long product = catalog.registerProduct(merchant, "Shirt");
+        long sku = catalog.registerSku(merchant, product, "SKU-1", new BigDecimal("10.00"), "KRW");
+        assertThat(balances.open(merchant, store.id(), sku, 2)).isTrue();
+        member(store, "actor-1", MembershipRole.OPERATOR);
+        member(store, "actor-2", MembershipRole.VIEWER);
+        String operator = "Bearer " + FIXTURE.token();
+        String viewer = "Bearer " + FIXTURE.token(FIXTURE.claims().subject("actor-2").build(), FIXTURE.key, "at+jwt");
+        String suffix = "/skus/" + sku + "/shortage-threshold";
+        String url = path(store) + suffix;
+        String body = "{\"threshold\":1}";
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(put(path(store("SECOND")) + suffix).header("Authorization", operator)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(put(url).header("Authorization", viewer).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        for (String invalid : java.util.List.of("{}", "{\"threshold\":-1}", "{\"threshold\":1.5}",
+                "{\"threshold\":9223372036854775808}", "{\"threshold\":0,\"threshold\":1}")) {
+            mvc.perform(put(url).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON)
+                    .content(invalid)).andExpect(status().isBadRequest());
+        }
+        mvc.perform(get(url).header("Authorization", viewer)).andExpect(status().isNotFound());
+        for (int value : new int[]{0, 1, 1}) {
+            mvc.perform(put(url).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"threshold\":" + value + "}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.threshold").value(value));
+        }
+        mvc.perform(delete(url).header("Authorization", viewer)).andExpect(status().isForbidden());
+        mvc.perform(get(url).header("Authorization", viewer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.threshold").value(1));
+        orders.createLineOrder(merchant, java.util.UUID.randomUUID(), new CreateTenantLineOrderCommand(
+                store.id(), "fixture", java.util.List.of(new CreateTenantLineOrderCommand.Item(sku, 1))));
+        mvc.perform(delete(url).header("Authorization", operator)).andExpect(status().isNoContent());
+        mvc.perform(delete(url).header("Authorization", operator)).andExpect(status().isNoContent());
+        mvc.perform(get(url).header("Authorization", viewer)).andExpect(status().isNotFound());
+        assertThat(shortages.history(merchant, store.id(), sku, 0, 10)).hasSize(1);
     }
 
     @Test
