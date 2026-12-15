@@ -33,7 +33,8 @@ public abstract class TestcontainersIntegrationSupport {
     private static final java.util.List<String> TOPIC_NAMES = java.util.List.of(
             "commerce.settlement.requested",
             "commerce.notification.requested",
-            "commerce.tenant.settlement.requested"
+            "commerce.tenant.settlement.requested",
+            "commerce.tenant.stock.shortage"
     );
 
     protected static final PostgreSQLContainer<?> POSTGRESQL_CONTAINER =

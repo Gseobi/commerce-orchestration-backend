@@ -23,7 +23,7 @@ release로 가용량이 회복된 뒤 다시 임계치를 하향 통과하면 �
 V27은 기존 잔량/예약/이동을 변경하지 않는 두 테이블과 scoped FK/검사를 추가합니다.
 감지는 이동당 한 건이며 append-only입니다. 조회는 가맹점·스토어·SKU 범위와 이동 ID 커서를
 사용하고 한 번에 최대 100건을 반환합니다. 이력은 당시 임계치의 snapshot입니다.
-Kafka 발행, 실제 채널 발송, 부족 해소 알림, 수동 재고 보정은 후속 범위입니다.
+실제 채널 발송, 부족 해소 알림, 수동 재고 보정은 후속 범위입니다.
 
 ## 검증 기준
 
@@ -75,7 +75,34 @@ PUT 본문은 `application/json`으로 `{"threshold":5}`처럼 전달합니다. 
 - 소유 범위는 `TENANT`, 유형은 `TENANT_STOCK_SHORTAGE`, 토픽은 `commerce.tenant.stock.shortage`입니다.
 - JSON에는 merchantId, storeId, orderId, skuId, movementId, threshold, availableBefore, availableAfter를 저장합니다.
 - 한 주문의 여러 SKU가 동시에 부족해질 수 있어 후속 소비자는 movementId로 중복을 판별해야 합니다.
-- 현재 이벤트는 `READY`로 쌓입니다. 기존 정산 발행기는 이 토픽을 처리하지 않습니다.
-  전용 발행기와 재시도, 알림 소비자를 연결하기 전에는 운영 환경에서 대기 건수와 보관량을 확인해야 합니다.
 
-통합 테스트에서 동일 예약 재호출, 다중 SKU, 동시 예약, 임계치 해제, 이력 또는 Outbox 저장 실패를 확인합니다.
+## Kafka 발행과 알림 요청 수신
+
+1. V28 마이그레이션을 적용하고 Kafka에 `commerce.tenant.stock.shortage` 토픽을 준비합니다.
+2. `KAFKA_BOOTSTRAP_SERVERS`와 `APP_TENANT_STOCK_SHORTAGE_ENABLED=true`를 설정하고 애플리케이션을 기동합니다.
+   기본값은 false입니다. 비활성 상태에서 쌓인 READY 건도 활성화하면 발행합니다.
+3. 가용량 7, 임계치 5인 SKU에 2개 예약을 생성합니다. 위 이력 API에서 movementId를 확인합니다.
+4. Outbox의 PUBLISHED는 브로커 응답을 받은 상태입니다. 아래 조회로 해당 이동의 수신 여부를 별도로 확인합니다.
+
+```sql
+select o.id, o.status, o.retry_count, o.failure_code, i.received_at
+from outbox_events o
+left join stock_shortage_notification_inbox i
+    on i.movement_id::text = (o.payload::jsonb ->> 'movementId')
+where o.ownership_mode = 'TENANT' and o.merchant_id = :merchantId
+  and o.topic = 'commerce.tenant.stock.shortage' and o.event_type = 'TENANT_STOCK_SHORTAGE'
+  and o.payload::jsonb ->> 'movementId' = cast(:movementId as text);
+```
+
+정산과 재고는 같은 작업 점유·재시도 코드를 사용하며 토픽과 이벤트 유형을 분리합니다.
+`APP_TENANT_STOCK_SHORTAGE_LEASE` 기본값은 90s입니다. 만료된 작업은 다시 가져올 수 있으며
+이전 작업자의 완료 처리는 버전으로 차단합니다. 발행 실패는 app.outbox 설정에 따라
+RETRY_WAIT를 거쳐 한도 도달 시 DB의 DEAD_LETTER로 전환합니다. 정산 재처리 API에서는 처리하지 않습니다.
+
+Kafka 발행은 중복될 수 있습니다. infrastructure가 notification::api를 통해 전달하고,
+소비자 그룹 `commerce-tenant-stock-shortage`는 가맹점·스토어·주문·SKU·이동 ID와 수량이
+불변 감지 이력에 일치하는 요청만 저장합니다. V28 테이블은 이동 ID를 기본키와 외래키로 사용해
+중복 수신을 흡수합니다. 원본과 다른 메시지는 저장 없이 건너뜁니다.
+수신자 결정, 외부 채널 발송, 재고 전용 수동 재처리 API는 후속 작업입니다.
+
+Docker 검증 명령은 `./gradlew integrationTest --tests '*TenantStockDeliveryIntegrationTest' --tests '*TenantSettlementLeaseIntegrationTest' --tests '*TenantStockShortageIntegrationTest'`입니다.

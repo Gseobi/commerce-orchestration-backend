@@ -57,6 +57,35 @@ class TenantSettlementLeaseIntegrationTest extends TestcontainersIntegrationSupp
     @Autowired private JdbcTemplate jdbc;
 
     @Test
+    void stockRetriesAreIsolatedFromSettlementAndFenceExpiredWorkers(
+            @Autowired TenantStockShortageDeliveryStore stock) {
+        var event = prepareRequest();
+        assertThat(stock.claim()).isEmpty();
+        jdbc.update("""
+                insert into outbox_events
+                    (ownership_mode, merchant_id, order_id, topic, event_type, payload, status, created_at, updated_at)
+                values ('TENANT', ?, ?, 'commerce.tenant.stock.shortage', 'TENANT_STOCK_SHORTAGE',
+                    '{}', 'READY', current_timestamp, current_timestamp)
+                """, event.merchantId(), event.orderId());
+        var stale = stock.claim().orElseThrow();
+        assertThat(store.finish(stale, OutboxPublishResult.success(), false, 0)).isFalse();
+        jdbc.update("update outbox_events set lease_until = current_timestamp where id = ?", stale.id());
+        var current = stock.claim().orElseThrow();
+        assertThat(stock.finish(stale, OutboxPublishResult.success(), false, 0)).isFalse();
+        var failure = OutboxPublishResult.failure("Timeout", "simulated");
+        assertThat(stock.finish(current, failure, false, 60000)).isTrue();
+        assertThat(stock.claim()).isEmpty();
+        jdbc.update("update outbox_events set next_attempt_at = current_timestamp where id = ?", current.id());
+        var retry = stock.claim().orElseThrow();
+        assertThat(retry.retryCount()).isOne();
+        assertThat(stock.finish(retry, failure, true, 0)).isTrue();
+        assertThat(jdbc.queryForObject("select status from outbox_events where id = ?", String.class, retry.id()))
+                .isEqualTo("DEAD_LETTER");
+        assertThat(stock.claim()).isEmpty();
+        assertThat(store.claim().orElseThrow().id()).isNotEqualTo(retry.id());
+    }
+
+    @Test
     void recoversExpiredLeaseAndFencesPreviousWorker() throws Exception {
         var event = prepareRequest();
         var start = new CompletableFuture<Void>();
