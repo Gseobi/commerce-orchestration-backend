@@ -23,7 +23,7 @@ release로 가용량이 회복된 뒤 다시 임계치를 하향 통과하면 �
 V27은 기존 잔량/예약/이동을 변경하지 않는 두 테이블과 scoped FK/검사를 추가합니다.
 감지는 이동당 한 건이며 append-only입니다. 조회는 가맹점·스토어·SKU 범위와 이동 ID 커서를
 사용하고 한 번에 최대 100건을 반환합니다. 이력은 당시 임계치의 snapshot입니다.
-공개 HTTP, Kafka/Outbox 이벤트 발행, 실제 채널 발송, 부족 해소 알림, 수동 재고 보정은 후속 범위입니다.
+임계치 변경 HTTP, Kafka/Outbox 이벤트 발행, 실제 채널 발송, 부족 해소 알림, 수동 재고 보정은 후속 범위입니다.
 
 ## 검증 기준
 
@@ -35,3 +35,17 @@ V27은 기존 잔량/예약/이동을 변경하지 않는 두 테이블과 scope
 - V26→V27 기존 재고·이동 보존 및 임계치/감지 소급 생성 없음
 
 실제 검증 건수와 Docker 결과: [V27 검증 보고서](../verification/tenant-stock-shortage-test-report.md).
+
+## 가맹점 부족 이력 조회
+
+OIDC 모드에서 해당 가맹점의 활성 READ 멤버십으로 호출합니다.
+
+`GET /api/merchants/1/stores/2/skus/3/shortages?afterMovementId=0&limit=50`
+
+응답의 `data` 배열은 이동 ID 오름차순입니다. 마지막 `movementId`를 다음 요청의
+`afterMovementId`로 전달하면 해당 행을 제외한 다음 이력을 받습니다. 기본 50건이며
+1~100건까지 요청할 수 있습니다. 해당 SKU 이력이 없으면 빈 배열입니다.
+권한이 없으면 403, 권한 확인 후 다른 가맹점 또는 비활성 스토어는 404입니다.
+현재 부족 여부는 이력만으로 판단할 수 없습니다. 재고 회복은 이 목록에 기록되지 않습니다.
+
+검증은 Docker 실행 후 `./gradlew integrationTest --tests '*OidcApplicationIntegrationTest' --tests '*TenantStockShortageIntegrationTest'`로 진행합니다.
