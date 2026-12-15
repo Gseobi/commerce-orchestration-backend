@@ -37,6 +37,9 @@ app:
       secret: ${JWT_SECRET:commerce-orchestration-demo-secret-key-2026}
       access-token-validity-seconds: 3600
       issuer: commerce-orchestration-backend
+  tenant-stock-shortage:
+    enabled: ${APP_TENANT_STOCK_SHORTAGE_ENABLED:false}
+    lease: ${APP_TENANT_STOCK_SHORTAGE_LEASE:90s}
   outbox:
     scheduler-enabled: true
     publish-fixed-delay: 5s

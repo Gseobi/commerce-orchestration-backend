@@ -3,6 +3,7 @@
                 "common",
                 "config",
                 "outbox::api",
+                "notification::api",
                 "settlement::api"
         }
 )
