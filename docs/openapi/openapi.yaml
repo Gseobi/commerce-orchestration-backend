@@ -272,6 +272,98 @@ paths:
                 $ref: '#/components/schemas/ApiResponseError'
         '500':
           $ref: '#/components/responses/InternalServerError'
+  /api/merchants/{merchantId}/stores/{storeId}/skus/{skuId}/shortage-threshold:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+      - $ref: '#/components/parameters/StoreId'
+      - name: skuId
+        in: path
+        required: true
+        schema: {type: integer, format: int64, minimum: 1}
+    get:
+      tags: [Merchant Inventory]
+      summary: Read the configured threshold. Returns 404 when unset.
+      description: OIDC only. Requires active READ membership.
+      operationId: getMerchantStockThreshold
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current threshold for the selected SKU.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/StockThreshold'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    put:
+      tags: [Merchant Inventory]
+      summary: Set or replace the threshold without retroactive detection. JSON body up to 1024 bytes.
+      description: OIDC only. Requires active WRITE membership.
+      operationId: setMerchantStockThreshold
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StockThreshold'
+      responses:
+        '200':
+          description: Current threshold for the selected SKU.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/StockThreshold'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    delete:
+      tags: [Merchant Inventory]
+      summary: Disable future detection and retain history. Repeated deletion succeeds.
+      description: OIDC only. Requires active WRITE membership.
+      operationId: disableMerchantStockThreshold
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Detection disabled or already absent.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
   /api/merchants/{merchantId}/stores/{storeId}/skus/{skuId}/shortages:
     get:
       tags: [Merchant Inventory]
@@ -1137,6 +1229,12 @@ components:
         recoveryPolicy:
           type: string
           enum: [MANUAL_REVIEW]
+    StockThreshold:
+      type: object
+      additionalProperties: false
+      required: [threshold]
+      properties:
+        threshold: {type: integer, format: int64, minimum: 0, maximum: 9223372036854775807, example: 5}
     ApiResponseBase:
       type: object
       required:
