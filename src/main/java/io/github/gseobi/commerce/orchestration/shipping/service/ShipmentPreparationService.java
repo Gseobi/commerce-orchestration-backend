@@ -6,6 +6,7 @@ import io.github.gseobi.commerce.orchestration.merchant.api.MerchantAccessApplic
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantPermission;
 import io.github.gseobi.commerce.orchestration.order.api.DispatchableOrders;
 import io.github.gseobi.commerce.orchestration.shipping.api.ShipmentPreparation;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -35,7 +36,7 @@ class ShipmentPreparationService implements ShipmentPreparation {
             return jdbc.query("""
                     select s.id, p.id from tenant_shipments s join tenant_parcels p
                         on p.merchant_id = s.merchant_id and p.order_id = s.order_id and p.shipment_id = s.id
-                    where s.merchant_id = ? and s.order_id = ? and s.request_id = ?
+                    where s.merchant_id = ? and s.order_id = ? and s.request_id = ? and s.status = 'PREPARED' for share of s
                     """, (rs, row) -> new Prepared(rs.getLong(1), rs.getLong(2)), merchantId, orderId, requestId)
                     .stream().findFirst().orElseThrow(() -> new BusinessException(ErrorCode.INVALID_ORDER_STATE));
         }
@@ -48,5 +49,31 @@ class ShipmentPreparationService implements ShipmentPreparation {
                 values (?, ?, ?, ?, ?)
                 """, merchantId, orderId, parcel, sku, quantity));
         return new Prepared(shipment, parcel);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Status> status(long merchantId, String trustedActor, long shipmentId) {
+        access.authorize(merchantId, trustedActor, MerchantPermission.READ);
+        return jdbc.query("select status from tenant_shipments where merchant_id = ? and id = ?",
+                (rs, row) -> Status.valueOf(rs.getString(1)), merchantId, shipmentId).stream().findFirst();
+    }
+
+    @Override
+    @Transactional
+    public boolean cancel(long merchantId, String trustedActor, long shipmentId, UUID cancellationId) {
+        var actor = access.authorize(merchantId, trustedActor, MerchantPermission.WRITE);
+        if (shipmentId <= 0 || cancellationId == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST);
+        }
+        int changed = jdbc.update("""
+                update tenant_shipments set status = 'CANCELLED', cancelled_by = ?,
+                    cancelled_at = statement_timestamp(), cancellation_id = ?
+                where merchant_id = ? and id = ? and status = 'PREPARED'
+                """, actor.actorId(), cancellationId, merchantId, shipmentId);
+        return changed == 1 || Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(select 1 from tenant_shipments where merchant_id = ? and id = ?
+                    and status = 'CANCELLED' and cancellation_id = ?)
+                """, Boolean.class, merchantId, shipmentId, cancellationId));
     }
 }
