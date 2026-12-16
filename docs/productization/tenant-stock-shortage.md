@@ -120,3 +120,10 @@ OIDC READ로 `GET /api/merchants/1/stock-shortage-dead-letters?afterOutboxId=0`�
 204는 READY 재등록과 감사 기록의 커밋을 의미합니다. 발행기가 활성화되어야 처리됩니다.
 409이면 현재 목록을 다시 조회합니다. 이미 처리된 건, 정산 건, 타 가맹점 건은 재등록할 수 없습니다.
 웹훅 발송 결과가 불확실한 경우 이 경로로 재발송할 수 없습니다.
+
+## 현재 가용량 조회
+
+OIDC READ로 `GET /api/merchants/1/stores/2/skus/3/availability`를 호출합니다.
+같은 조회에서 실재고(onHand), 예약량(reserved), 가용량(available), 임계치(threshold)를 읽습니다.
+가용량이 임계치 이하이면 shortage가 true입니다. 임계치 미설정은 null과 false, 재고 미등록은 404입니다.
+취소로 가용량이 회복되면 과거 감지 이력은 유지되고 현재 부족 여부만 바뀝니다.

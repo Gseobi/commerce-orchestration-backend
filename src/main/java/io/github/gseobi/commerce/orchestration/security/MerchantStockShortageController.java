@@ -5,6 +5,7 @@ import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
 import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
 import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockShortages;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantPermission;
+import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockBalances;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -24,6 +25,20 @@ class MerchantStockShortageController {
 
     private final MerchantRequestAccessAdapter access;
     private final TenantStockShortages shortages;
+    private final TenantStockBalances balances;
+
+    static final String AVAILABILITY = "/api/merchants/{merchantId}/stores/{storeId}/skus/{skuId}/availability";
+
+    @GetMapping(AVAILABILITY)
+    ApiResponse<TenantStockBalances.Availability> availability(
+            @PathVariable long merchantId, @PathVariable long storeId, @PathVariable long skuId) {
+        var scope = access.authorize(merchantId, MerchantPermission.READ);
+        if (storeId <= 0 || skuId <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST);
+        }
+        return ApiResponse.success(balances.availability(scope.merchantId(), storeId, skuId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.STOCK_BALANCE_NOT_FOUND)));
+    }
 
     @GetMapping(PATH)
     ApiResponse<List<TenantStockShortages.Shortage>> history(

@@ -24,6 +24,7 @@
 | 웹훅 수동 확인 | OIDC READ 권한으로 [REVIEW 목록](docs/productization/stock-webhook.md#수동-확인-목록)을 조회합니다. |
 | 가맹점 API | OIDC로 스토어·주문 헤더·정산 DLQ를 조회하고 주문을 생성·결제 전 취소하거나 정산 DLQ를 재등록합니다. 조회는 READ, 변경은 WRITE membership을 확인합니다. [Membership 초대 수락](docs/productization/tenant-invitation-http-contract.md)은 OIDC로 확인된 수신자에게 열려 있습니다. |
 | 상품·재고·결제 | 내부 계약에서 SKU와 주문 당시 가격을 저장하고 재고를 예약합니다. 검증된 승인 시 차감하고, 최종 미승인과 결제 전 취소 시 해제합니다. 결제 결과가 미확정이면 예약을 유지합니다. OIDC WRITE 권한으로 스토어·SKU별 부족 임계치를 설정·변경·해제합니다. 임계치 하향 통과 이력과 발송 대기 이벤트를 같은 트랜잭션에서 저장합니다. OIDC READ 권한으로 [부족 이력](docs/productization/tenant-stock-shortage.md)을 조회할 수 있습니다. [Kafka 연계](docs/productization/tenant-stock-shortage.md)를 켜면 재고 부족 알림 요청을 중복 없이 저장합니다. 가맹점별 HTTPS 웹훅은 별도 설정으로 발송합니다. |
+| 재고 조회 | [현재 가용량과 임계치](docs/productization/tenant-stock-shortage.md#현재-가용량-조회)를 감지 이력과 별도로 확인합니다. |
 | 정산·알림 | 승인 후 내부 정산 요청과 알림 intent를 만들고, 재전달의 중복을 방지합니다. 알림은 수신처 UUID를 고정하고 전달 직전에 활성 상태를 다시 확인합니다. 발송 경계는 테스트용 어댑터로 검증했습니다. |
 | 가맹점 운영 | 내부 초기 운영자 등록·회수와 변경 감사를 지원합니다. 수신처와 제공자 credential은 가맹점 범위의 참조로 관리합니다. |
 

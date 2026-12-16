@@ -251,6 +251,38 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
         mvc.perform(post(url).header("Authorization", auth)).andExpect(status().isForbidden());
     }
 
+    @Test
+    void availabilityTracksReservationsAndCurrentThresholdWithoutRewritingHistory(
+            @Autowired TenantCatalogApplication catalog, @Autowired TenantStockBalances balances,
+            @Autowired TenantStockShortages shortages) throws Exception {
+        var shop = store("FIRST");
+        long merchant = shop.merchantId();
+        long sku = catalog.registerSku(merchant, catalog.registerProduct(merchant, "Shirt"),
+                "SKU-1", BigDecimal.TEN, "KRW");
+        String url = path(shop) + "/skus/" + sku + "/availability";
+        String token = "Bearer " + FIXTURE.token();
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(get(url).header("Authorization", token)).andExpect(status().isForbidden());
+        member(shop, "actor-1", MembershipRole.VIEWER);
+        mvc.perform(get(url).header("Authorization", token)).andExpect(status().isNotFound());
+        balances.open(merchant, shop.id(), sku, 2);
+        shortages.configure(merchant, shop.id(), sku, 1);
+        var order = orders.createLineOrder(merchant, java.util.UUID.randomUUID(),
+                new CreateTenantLineOrderCommand(shop.id(), "fixture",
+                        java.util.List.of(new CreateTenantLineOrderCommand.Item(sku, 1))));
+        mvc.perform(get(url).header("Authorization", token)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.onHand").value(2)).andExpect(jsonPath("$.data.reserved").value(1))
+                .andExpect(jsonPath("$.data.available").value(1)).andExpect(jsonPath("$.data.threshold").value(1))
+                .andExpect(jsonPath("$.data.shortage").value(true));
+        orders.cancelCreated(merchant, order.order().orderId());
+        mvc.perform(get(url).header("Authorization", token)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.available").value(2)).andExpect(jsonPath("$.data.shortage").value(false));
+        shortages.disable(merchant, shop.id(), sku);
+        mvc.perform(get(url).header("Authorization", token)).andExpect(jsonPath("$.data.threshold").doesNotExist())
+                .andExpect(jsonPath("$.data.shortage").value(false));
+        assertThat(shortages.history(merchant, shop.id(), sku, 0, 100)).hasSize(1);
+    }
+
     @ParameterizedTest
     @EnumSource(MembershipRole.class)
     void activeViewerAndOperatorCanReadOnlyTheirMerchantStore(MembershipRole role) throws Exception {

@@ -364,6 +364,48 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
+  /api/merchants/{merchantId}/stores/{storeId}/skus/{skuId}/availability:
+    get:
+      operationId: getMerchantSkuAvailability
+      summary: Read current stock and threshold for an active store
+      description: OIDC READ. Shortage is false when detection is disabled.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/StoreId'
+        - name: skuId
+          in: path
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        '200':
+          description: Current balance and threshold from a single query.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          onHand: {type: integer, format: int64}
+                          reserved: {type: integer, format: int64}
+                          available: {type: integer, format: int64}
+                          threshold: {type: integer, format: int64, nullable: true}
+                          shortage: {type: boolean}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
   /api/merchants/{merchantId}/stores/{storeId}/skus/{skuId}/shortages:
     get:
       tags: [Merchant Inventory]
