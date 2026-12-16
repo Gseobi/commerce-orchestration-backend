@@ -50,7 +50,7 @@
 - 실제 PG credential 관리와 provider별 production adapter
 - 실제 환불/부분 환불과 provider callback 처리
 - 사업자별 영업 시간과 복구 정책
-- 배송, 택배사 접수, 송장, 배송 추적
+- 부분 출고, 택배사 접수, 송장, 배송 추적
 - 실제 IdP production 연결과 공개 발급·취소를 포함한 membership 관리 API
 - dashboard/alert rule과 legacy·알림의 장기 `PROCESSING` 자동 복구
 
@@ -188,7 +188,9 @@ Exit criteria:
 
 ### P5 - Shipping and tracking
 
-Status: `Planned`
+Status: `In Progress`
+
+[V32 전량 출고 준비](tenant-shipping-tracking-contract.md)까지 구현했습니다.
 
 1. shipment, parcel, address snapshot, tracking number
 2. carrier-neutral registration/cancel/tracking port

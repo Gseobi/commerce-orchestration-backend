@@ -26,6 +26,10 @@ import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApproval
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier.Unknown;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
 import io.github.gseobi.commerce.orchestration.settlement.api.TenantSettlementRequests;
+import io.github.gseobi.commerce.orchestration.shipping.api.ShipmentPreparation;
+import io.github.gseobi.commerce.orchestration.merchant.entity.MerchantMembership;
+import io.github.gseobi.commerce.orchestration.merchant.entity.MembershipRole;
+import io.github.gseobi.commerce.orchestration.merchant.repository.MerchantMembershipRepository;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
@@ -209,6 +213,38 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
                 .isInstanceOf(IllegalTransactionStateException.class);
         verifyNoInteractions(verifier);
         assertPending(payment);
+    }
+
+    @Test
+    void preparesOneParcelOnlyForAuthorizedCommittedLineOrder(
+            @Autowired ShipmentPreparation shipping, @Autowired MerchantMembershipRepository memberships) {
+        var line = preparedLine();
+        var payment = line.payment();
+        long merchant = payment.merchant();
+        long order = payment.order();
+        UUID key = UUID.randomUUID();
+        memberships.saveAndFlush(new MerchantMembership(merchant, "operator", MembershipRole.OPERATOR));
+        memberships.saveAndFlush(new MerchantMembership(merchant, "viewer", MembershipRole.VIEWER));
+        assertError(() -> shipping.prepare(merchant, "operator", order, key), ErrorCode.INVALID_ORDER_STATE);
+        when(verifier.verify(any())).thenAnswer(invocation ->
+                Optional.of(new Evidence(invocation.getArgument(0), "fixture-line-approved")));
+        confirm(payment);
+        assertError(() -> shipping.prepare(merchant, "viewer", order, key), ErrorCode.FORBIDDEN);
+        long foreign = merchants.registerMerchant(new MerchantRegistrationCommand("B", "B", "UTC")).id();
+        memberships.saveAndFlush(new MerchantMembership(foreign, "operator", MembershipRole.OPERATOR));
+        assertError(() -> shipping.prepare(foreign, "operator", order, key), ErrorCode.INVALID_ORDER_STATE);
+        transactions.executeWithoutResult(tx -> {
+            shipping.prepare(merchant, "operator", order, key);
+            tx.setRollbackOnly();
+        });
+        assertThat(jdbc.queryForObject("select count(*) from tenant_shipments", Long.class)).isZero();
+        var prepared = shipping.prepare(merchant, "operator", order, key);
+        assertThat(shipping.prepare(merchant, "operator", order, key)).isEqualTo(prepared);
+        assertError(() -> shipping.prepare(merchant, "operator", order, UUID.randomUUID()), ErrorCode.INVALID_ORDER_STATE);
+        assertThat(jdbc.queryForObject("select quantity from tenant_parcel_lines where parcel_id = ?",
+                Integer.class, prepared.parcelId())).isEqualTo(2);
+        assertThat(jdbc.queryForObject("select count(*) from tenant_shipments", Long.class)).isOne();
+        assertThat(balance(line)).contains(new StockBalance(8, 0));
     }
 
     @Test
