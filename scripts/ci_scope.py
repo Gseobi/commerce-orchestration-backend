@@ -17,6 +17,7 @@ DOC_ASSETS = {".md", ".png", ".pdf", ".drawio"}
 SHARED = {"common", "config", "architecture", "integration"}
 INTEGRATION_OWNERS = {
     "CommerceOwnershipMigrationIntegrationTest": set(),
+    "StockRestoreIntegrationTest": {"inventory", "notification", "outbox"},
     "IntegrationSchemaValidationSmokeTest": set(),
     "MerchantFoundationIntegrationTest": {"merchant"},
     "MerchantMembershipIntegrationTest": {"merchant"},
