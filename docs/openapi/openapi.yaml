@@ -418,6 +418,49 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
+  /api/merchants/{merchantId}/stock-webhooks/manual-review:
+    get:
+      tags: [Merchant Inventory]
+      operationId: listStockWebhookReviews
+      summary: List stock webhook deliveries requiring review
+      description: OIDC READ only. Ascending movement IDs. No delivery or replay.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - name: afterMovementId
+          in: query
+          description: Exclusive cursor.
+          schema: {type: integer, format: int64, minimum: 0, default: 0}
+      responses:
+        '200':
+          description: At most 100 review entries.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        maxItems: 100
+                        items:
+                          type: object
+                          required: [movementId, status, attempts, failureCode]
+                          properties:
+                            movementId: {type: integer, format: int64}
+                            status: {type: string, enum: [REVIEW]}
+                            attempts: {type: integer, minimum: 0, maximum: 3}
+                            failureCode: {type: string}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
   /api/merchants/{merchantId}/settlement-notifications/manual-review:
     get:
       tags: [Merchant Settlement Notifications]

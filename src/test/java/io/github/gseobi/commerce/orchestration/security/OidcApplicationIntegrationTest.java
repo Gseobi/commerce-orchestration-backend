@@ -134,6 +134,50 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
     }
 
     @Test
+    void webhookReviewIsReadOnlyScopedAndRedacted(@Autowired TenantCatalogApplication catalog,
+            @Autowired TenantStockBalances balances, @Autowired TenantStockShortages shortages) throws Exception {
+        var first = store("FIRST");
+        var second = store("SECOND");
+        member(first, "actor-1", MembershipRole.VIEWER);
+        for (var shop : java.util.List.of(first, second)) {
+            long merchant = shop.merchantId();
+            long product = catalog.registerProduct(merchant, "Shirt");
+            long sku = catalog.registerSku(merchant, product, "SKU-1", new BigDecimal("10.00"), "KRW");
+            balances.open(merchant, shop.id(), sku, 2);
+            shortages.configure(merchant, shop.id(), sku, 1);
+            orders.createLineOrder(merchant, java.util.UUID.randomUUID(), new CreateTenantLineOrderCommand(
+                    shop.id(), "fixture", java.util.List.of(new CreateTenantLineOrderCommand.Item(sku, 1))));
+        }
+        jdbc.update("""
+                insert into stock_shortage_notification_inbox (movement_id, status, attempts, failure_code)
+                select movement_id, 'REVIEW', 1, 'OUTCOME_UNKNOWN' from inventory_shortage_events
+                """);
+        Long id = jdbc.queryForObject("select movement_id from inventory_shortage_events where merchant_id = ?",
+                Long.class, first.merchantId());
+        String url = "/api/merchants/" + first.merchantId() + "/stock-webhooks/manual-review";
+        String auth = "Bearer " + FIXTURE.token();
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/merchants/" + second.merchantId() + "/stock-webhooks/manual-review")
+                .header("Authorization", auth)).andExpect(status().isForbidden());
+        mvc.perform(get(url).header("Authorization", auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].movementId").value(id))
+                .andExpect(jsonPath("$.data[0].attempts").value(1))
+                .andExpect(jsonPath("$.data[0].status").value("REVIEW"))
+                .andExpect(jsonPath("$.data[0].failureCode").value("OUTCOME_UNKNOWN"))
+                .andExpect(jsonPath("$.data[0].destinationHash").doesNotExist());
+        mvc.perform(get(url).param("afterMovementId", id.toString()).header("Authorization", auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        mvc.perform(get(url).param("afterMovementId", "-1").header("Authorization", auth))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(url).header("Authorization", auth)).andExpect(status().isForbidden());
+        jdbc.update("update stock_shortage_notification_inbox set failure_code = 'internal-detail'");
+        mvc.perform(get(url).header("Authorization", auth)).andExpect(jsonPath("$.data[0].failureCode").value("UNKNOWN"));
+        jdbc.update("update stock_shortage_notification_inbox set status = 'ACCEPTED'");
+        mvc.perform(get(url).header("Authorization", auth)).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @Test
     void shortageThresholdRequiresWriteAndPreservesHistory(@Autowired TenantCatalogApplication catalog,
             @Autowired TenantStockBalances balances, @Autowired TenantStockShortages shortages) throws Exception {
         var store = store("FIRST");

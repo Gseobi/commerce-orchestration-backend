@@ -78,6 +78,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, MerchantMembershipInvitationController.ACCEPT_PATH).authenticated()
                 .requestMatchers(HttpMethod.GET, TenantStockShortageDeadLetterController.PATH).authenticated()
                 .requestMatchers(HttpMethod.GET, TenantSettlementDeadLetterController.PATH).authenticated()
+                .requestMatchers(HttpMethod.GET, StockWebhookReviewController.PATH).authenticated()
                 .requestMatchers(HttpMethod.GET, TenantNotificationManualReviewController.PATH).authenticated()
                 .requestMatchers(HttpMethod.POST, TenantStockShortageDeadLetterController.REQUEUE_PATH).authenticated()
                 .requestMatchers(HttpMethod.POST, TenantSettlementDeadLetterController.REQUEUE_PATH).authenticated()
