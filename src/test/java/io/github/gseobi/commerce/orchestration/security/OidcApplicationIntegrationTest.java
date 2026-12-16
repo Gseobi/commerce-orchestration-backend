@@ -173,7 +173,23 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
         mvc.perform(post(url).header("Authorization", auth)).andExpect(status().isForbidden());
         jdbc.update("update stock_shortage_notification_inbox set failure_code = 'internal-detail'");
         mvc.perform(get(url).header("Authorization", auth)).andExpect(jsonPath("$.data[0].failureCode").value("UNKNOWN"));
+        String target = url + "/" + id + "/acknowledge";
+        mvc.perform(post(target).header("Authorization", auth)).andExpect(status().isForbidden());
+        member(first, "actor-2", MembershipRole.OPERATOR);
+        String operator = "Bearer " + FIXTURE.token(FIXTURE.claims().subject("actor-2").build(), FIXTURE.key, "at+jwt");
+        Long foreignId = jdbc.queryForObject("select movement_id from inventory_shortage_events where merchant_id = ?",
+                Long.class, second.merchantId());
+        mvc.perform(post(url + "/" + foreignId + "/acknowledge").header("Authorization", operator))
+                .andExpect(status().isConflict());
+        mvc.perform(post(target).header("Authorization", operator)).andExpect(status().isNoContent());
+        mvc.perform(post(target).header("Authorization", operator)).andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject("select actor_id from stock_webhook_review_acknowledgments", String.class))
+                .isEqualTo(TrustedActorResolver.actorId(FIXTURE.issuer(), "actor-2"));
+        assertThat(jdbc.queryForObject("select status from stock_shortage_notification_inbox where movement_id = ?",
+                String.class, id)).isEqualTo("REVIEW");
+        mvc.perform(get(url).header("Authorization", auth)).andExpect(jsonPath("$.data").isEmpty());
         jdbc.update("update stock_shortage_notification_inbox set status = 'ACCEPTED'");
+        mvc.perform(post(target).header("Authorization", operator)).andExpect(status().isConflict());
         mvc.perform(get(url).header("Authorization", auth)).andExpect(jsonPath("$.data").isEmpty());
     }
 

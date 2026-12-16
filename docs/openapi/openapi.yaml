@@ -461,6 +461,30 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+  /api/merchants/{merchantId}/stock-webhooks/manual-review/{movementId}/acknowledge:
+    post:
+      operationId: acknowledgeStockWebhookReview
+      summary: Acknowledge an outstanding stock webhook review
+      description: OIDC WRITE only. Records the actor without changing delivery status or resending.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - name: movementId
+          in: path
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        '204':
+          description: Acknowledgment recorded.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: No matching unacknowledged review.
   /api/merchants/{merchantId}/settlement-notifications/manual-review:
     get:
       tags: [Merchant Settlement Notifications]
