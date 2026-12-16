@@ -11,6 +11,7 @@ import io.github.gseobi.commerce.orchestration.merchant.api.MerchantApplication;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantRegistrationCommand;
 import java.math.BigDecimal;
 import java.sql.SQLException;
+import java.util.Map;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +45,26 @@ class TenantCatalogSkuIntegrationTest extends TestcontainersIntegrationSupport {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @Test
+    void optionsAreUniquePerProductImmutableAndMerchantScoped() {
+        long merchant = merchant("first"), other = merchant("other");
+        long shirt = catalog.registerProduct(merchant, "Shirt");
+        var options = Map.of("색상", "파랑", "size", "M");
+        long sku = catalog.registerSku(merchant, shirt, "A", PRICE, "KRW", options);
+        assertThat(catalog.skuOptions(merchant, sku)).isEqualTo(options);
+        assertThatThrownBy(() -> catalog.registerSku(merchant, shirt, "B", PRICE, "KRW",
+                Map.of("size ", "M", "색상", " 파랑"))).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> catalog.skuOptions(other, sku)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> catalog.registerSku(merchant, shirt, "C", PRICE, "KRW",
+                Map.of("size", "M", " size", "L"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> jdbc.update("update catalog_skus set options = '{}' where id = ?", sku))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        long coat = catalog.registerProduct(merchant, "Coat");
+        assertThat(catalog.registerSku(merchant, coat, "B", PRICE, "KRW", options)).isPositive();
+        long legacy = catalog.registerSku(merchant, shirt, "C", PRICE, "KRW");
+        assertThat(catalog.skuOptions(merchant, legacy)).isEmpty();
+    }
 
     @Test
     void skuCodesAndProductReferencesAreScopedToMerchant() {

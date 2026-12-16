@@ -45,7 +45,7 @@
 ### Not implemented
 
 - 이미 공개된 OIDC 경로의 범위를 넘어서는 테넌트 HTTP와 외부 시스템 연결
-- 상품 옵션과 공개 catalog·재고 보정 HTTP
+- 공개 catalog·재고 보정 HTTP
 - 재고 보정·자동 예약 만료와 운영 수신처 검증
 - 실제 PG credential 관리와 provider별 production adapter
 - 실제 환불/부분 환불과 provider callback 처리
@@ -126,7 +126,7 @@ Status: `In Progress`
 내부 상품·SKU/주문 가격 스냅샷, V26 예약·확정·해제,
 [V27 부족 임계치와 감지 이력](tenant-stock-shortage.md)을 구현했습니다.
 OIDC로 임계치와 감지 이력, 발행 실패를 관리합니다. V28 수신 이후 V29 [웹훅](stock-webhook.md)을 켤 수 있습니다.
-상품 옵션과 운영 수신처 검증은 남았습니다.
+V30은 [SKU 옵션 조합](sku-options.md)을 지원합니다. 운영 수신처 검증은 남았습니다.
 
 1. product, option, SKU, 판매 상태
 2. order line과 주문 시점 가격 snapshot

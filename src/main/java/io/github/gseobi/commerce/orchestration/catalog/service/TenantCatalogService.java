@@ -1,5 +1,8 @@
 package io.github.gseobi.commerce.orchestration.catalog.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.gseobi.commerce.orchestration.catalog.api.CatalogOrderRead;
 import io.github.gseobi.commerce.orchestration.catalog.api.CatalogSkuOwnership;
 import io.github.gseobi.commerce.orchestration.catalog.api.TenantCatalogApplication;
@@ -7,6 +10,9 @@ import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
 import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
 import io.github.gseobi.commerce.orchestration.merchant.api.ActiveMerchantAccess;
 import java.math.BigDecimal;
+import java.text.Normalizer;
+import java.util.HashMap;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -20,6 +26,7 @@ class TenantCatalogService implements TenantCatalogApplication, CatalogOrderRead
 
     private final ActiveMerchantAccess merchants;
     private final JdbcClient jdbc;
+    private final ObjectMapper mapper;
 
     @Override
     public long registerProduct(long merchantId, String name) {
@@ -38,6 +45,13 @@ class TenantCatalogService implements TenantCatalogApplication, CatalogOrderRead
 
     @Override
     public long registerSku(long merchantId, long productId, String skuCode, BigDecimal unitPrice, String currency) {
+        return registerSku(merchantId, productId, skuCode, unitPrice, currency, Map.of());
+    }
+
+    @Override
+    public long registerSku(long merchantId, long productId, String skuCode, BigDecimal unitPrice, String currency,
+            Map<String, String> options) {
+        String selection = encode(options);
         if (skuCode == null || !skuCode.matches("[A-Z0-9-]{1,64}")) {
             throw new IllegalArgumentException("SKU code must contain 1 to 64 uppercase letters, digits, or hyphens");
         }
@@ -54,19 +68,61 @@ class TenantCatalogService implements TenantCatalogApplication, CatalogOrderRead
                 .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "Catalog product is unavailable"));
 
         return jdbc.sql("""
-                insert into catalog_skus (merchant_id, product_id, sku_code, unit_price, currency)
-                values (:merchantId, :productId, :skuCode, :unitPrice, :currency)
-                on conflict (merchant_id, sku_code) do nothing
+                insert into catalog_skus (merchant_id, product_id, sku_code, unit_price, currency, options)
+                values (:merchantId, :productId, :skuCode, :unitPrice, :currency, cast(:options as jsonb))
+                on conflict do nothing
                 returning id
                 """)
                 .param("merchantId", merchantId)
                 .param("productId", product)
                 .param("skuCode", skuCode)
+                .param("options", selection)
                 .param("unitPrice", unitPrice)
                 .param("currency", currency)
                 .query(Long.class)
                 .optional()
-                .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "SKU code already exists"));
+                .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, selection.equals("{}") ? "SKU code already exists" : "SKU code or option selection already exists"));
+    }
+
+    @Override
+    public Map<String, String> skuOptions(long merchantId, long skuId) {
+        merchants.lockActiveMerchant(merchantId);
+        String json = jdbc.sql("select options from catalog_skus where merchant_id = :merchant and id = :sku")
+                .param("merchant", merchantId).param("sku", skuId)
+                .query(String.class).optional().orElseThrow(TenantCatalogService::unavailableSku);
+        try {
+            return Map.copyOf(mapper.readValue(json, new TypeReference<Map<String, String>>() {}));
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Invalid stored SKU options", ex);
+        }
+    }
+
+    private String encode(Map<String, String> options) {
+        if (options == null || options.size() > 8) {
+            throw new IllegalArgumentException("Expected at most eight SKU options");
+        }
+        Map<String, String> normalized = new HashMap<>();
+        options.forEach((key, value) -> {
+            if (normalized.putIfAbsent(label(key), label(value)) != null) {
+                throw new IllegalArgumentException("Duplicate option name");
+            }
+        });
+        try {
+            return mapper.writeValueAsString(normalized);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalArgumentException("Invalid SKU options", ex);
+        }
+    }
+
+    private static String label(String input) {
+        if (input == null || input.isBlank() || input.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("An option needs a printable name and value");
+        }
+        String label = Normalizer.normalize(input.strip(), Normalizer.Form.NFC);
+        if (label.length() > 32) {
+            throw new IllegalArgumentException("Option label exceeds 32 characters");
+        }
+        return label;
     }
 
     @Override

@@ -129,7 +129,8 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
     @Test
     void lineOrderUsesCatalogPricesAndReplaysOriginalSnapshotsWhenOffersChange() {
         long merchant = merchant("A"), store = store(merchant);
-        long first = sku(merchant, "SKU-A", "10.20", "KRW");
+        long first = catalog.registerSku(merchant, catalog.registerProduct(merchant, "Product SKU-A"),
+                "SKU-A", new BigDecimal("10.20"), "KRW", java.util.Map.of("size", "M"));
         long second = sku(merchant, "SKU-B", "4.00", "KRW");
         assertThat(stock.open(merchant, store, first, 3L)).isTrue();
         assertThat(stock.open(merchant, store, second, 2L)).isTrue();
@@ -149,6 +150,7 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
         catalog.updateSkuOffer(merchant, first, new BigDecimal("99.00"), "USD", false);
         assertThat(commands.createLineOrder(merchant, key, lineCommand(store, new Item(first, 3), new Item(second, 2))))
                 .isEqualTo(order);
+        assertThat(catalog.skuOptions(merchant, first)).containsEntry("size", "M");
         assertThat(stock.find(merchant, store, first)).contains(new StockBalance(3, 3));
         assertThat(stock.find(merchant, store, second)).contains(new StockBalance(2, 2));
         assertError(() -> commands.createLineOrder(merchant, key, lineCommand(store, new Item(first, 2))),
