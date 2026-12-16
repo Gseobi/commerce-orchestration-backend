@@ -1,8 +1,16 @@
 # P5 가맹점 배송 접수·추적 계약
 
-상태는 설계안입니다. 이 문서는 배송 모듈, Flyway migration, 외부 carrier 호출, HTTP API를 추가하지 않습니다.
-기준은 PR #36이 반영된 `main` (`8df5f06`)입니다. [제품화 로드맵](README.md)의 P5와
-[가맹점 주문 쓰기 경계](tenant-order-write-boundary.md)를 기준으로 구현 지점을 정리합니다.
+## V32 구현 범위
+
+인증 경계에서 확인된 담당자가 내부 ShipmentPreparation.prepare에 가맹점 ID, 담당자, 주문 ID와
+요청 UUID를 전달합니다. shipping은 WRITE 권한을 확인하고 order::api가 잠근 PAID 주문과
+활성 스토어를 사용합니다. order는 inventory::api의 COMMITTED 수량과 전체 주문 라인을 SKU별로 대조합니다.
+동일 트랜잭션에서 주문당 한 출고 건(PREPARED), 한 소포, 해당 수량을 저장합니다.
+같은 가맹점·주문·요청 키의 재호출은 기존 ID를 반환합니다. 다른 키로 같은 주문을 중복 준비할 수 없습니다.
+재고를 다시 차감하지 않습니다. 자동 접수, 부분 출고, 주소 저장, 택배사 호출 및 HTTP는 구현하지 않았습니다.
+
+검증은 Docker에서 `./gradlew integrationTest --tests '*TenantPaymentApprovalIntegrationTest'`로 진행합니다.
+V31 확인 기록을 적용한 뒤 V32를 배포합니다. 아래 계약은 나머지 단계의 설계안입니다.
 
 ## 선행 조건과 첫 구현 범위
 
