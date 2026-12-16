@@ -1,0 +1,121 @@
+package io.github.gseobi.commerce.orchestration.integration;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.List;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
+
+@Tag("integration")
+@Testcontainers(disabledWithoutDocker = true)
+class StockRestoreIntegrationTest {
+
+    // No application context, consumer or delivery scheduler runs against either database.
+    @Container
+    private static final PostgreSQLContainer<?> DB = new PostgreSQLContainer<>(
+            DockerImageName.parse("postgres:16-alpine")).withDatabaseName("stock_source");
+
+    @Test
+    void restoresV29IntoSeparateDatabaseAndPreservesDeliveryState() throws Exception {
+        var source = database("stock_source");
+        Flyway.configure().dataSource(source).target("29").load().migrate();
+        var original = new JdbcTemplate(source);
+        seed(original);
+        run("pg_dump", "-U", DB.getUsername(), "-Fc", "-f", "/tmp/stock.dump", "stock_source");
+        run("createdb", "-U", DB.getUsername(), "stock_restored");
+        run("pg_restore", "-U", DB.getUsername(), "--exit-on-error", "--single-transaction",
+                "-d", "stock_restored", "/tmp/stock.dump");
+
+        var restored = new JdbcTemplate(database("stock_restored"));
+        assertThat(restored.queryForObject("""
+                select version from flyway_schema_history where success order by installed_rank desc limit 1
+                """, String.class)).isEqualTo("29");
+        for (String table : List.of("merchants", "stores", "catalog_products", "catalog_skus", "orders",
+                "tenant_order_lines", "inventory_stock_balances", "inventory_reservation_batches",
+                "inventory_reservation_items", "inventory_stock_movements", "inventory_shortage_thresholds",
+                "inventory_shortage_events", "outbox_events", "stock_shortage_notification_inbox")) {
+            String sql = "select row_to_json(t)::text from " + table + " t";
+            var rows = original.queryForList(sql, String.class);
+            assertThat(rows).as(table).hasSize(1);
+            assertThat(restored.queryForList(sql, String.class)).as(table).isEqualTo(rows);
+        }
+        assertThatThrownBy(() -> restored.update(
+                "insert into stock_shortage_notification_inbox(movement_id) values (99999)"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> restored.update("delete from inventory_shortage_events"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(restored.queryForObject("select status from stock_shortage_notification_inbox", String.class))
+                .isEqualTo("REVIEW");
+    }
+
+    private static DriverManagerDataSource database(String name) {
+        return new DriverManagerDataSource(DB.getJdbcUrl().replace("/stock_source", "/" + name),
+                DB.getUsername(), DB.getPassword());
+    }
+
+    private static void run(String... command) throws Exception {
+        var result = DB.execInContainer(command);
+        assertThat(result.getExitCode()).as("%s: %s", command[0], result.getStderr()).isZero();
+    }
+
+    private static void seed(JdbcTemplate isolated) {
+        isolated.update("""
+                insert into merchants(id,code,name,status,timezone,default_recovery_policy,created_at,updated_at)
+                values(1,'FIXTURE','Shop','ACTIVE','UTC','MANUAL_REVIEW',now(),now())
+                """);
+        isolated.update("""
+                insert into stores(id,merchant_id,code,name,status,timezone,recovery_policy,created_at,updated_at)
+                values(1,1,'S1','Store','ACTIVE','UTC','MANUAL_REVIEW',now(),now())
+                """);
+        isolated.update("insert into catalog_products(id,merchant_id,name) values(1,1,'Shirt')");
+        isolated.update("""
+                insert into catalog_skus(id,merchant_id,product_id,sku_code,unit_price,currency)
+                values(1,1,1,'SKU-1',10,'KRW')
+                """);
+        isolated.update("""
+                insert into inventory_stock_balances(merchant_id,store_id,sku_id,on_hand,reserved) values(1,1,1,5,2)
+                """);
+        isolated.update("""
+                insert into orders(id,customer_id,total_amount,currency,status,created_at,updated_at,ownership_mode,
+                    merchant_id,store_id,store_timezone,store_recovery_policy)
+                values(1,'fixture',20,'KRW','CREATED',now(),now(),'TENANT',1,1,'UTC','MANUAL_REVIEW')
+                """);
+        isolated.update("""
+                insert into tenant_order_lines(merchant_id,order_id,sku_id,sku_code,product_name,quantity,unit_price,currency)
+                values(1,1,1,'SKU-1','Shirt',2,10,'KRW')
+                """);
+        isolated.update("insert into inventory_reservation_batches(merchant_id,order_id,store_id) values(1,1,1)");
+        isolated.update("""
+                insert into inventory_reservation_items(merchant_id,order_id,store_id,sku_id,quantity) values(1,1,1,1,2)
+                """);
+        isolated.update("""
+                insert into inventory_stock_movements(merchant_id,order_id,sku_id,quantity,movement_kind)
+                values(1,1,1,2,'RESERVED')
+                """);
+        isolated.update("insert into inventory_shortage_thresholds values (1,1,1,3)");
+        isolated.update("""
+                insert into inventory_shortage_events
+                    (movement_id,merchant_id,order_id,store_id,sku_id,threshold,available_before,available_after)
+                select id,1,1,1,1,3,5,3 from inventory_stock_movements
+                """);
+        isolated.update("""
+                insert into outbox_events(ownership_mode,merchant_id,order_id,topic,event_type,payload,status,
+                    created_at,updated_at,published_at)
+                values ('TENANT',1,1,'commerce.tenant.stock.shortage','TENANT_STOCK_SHORTAGE',
+                    '{"movementId":1}', 'PUBLISHED',now(),now(),now())
+                """);
+        isolated.update("""
+                insert into stock_shortage_notification_inbox(movement_id,status,attempts,failure_code,next_attempt_at)
+                select movement_id,'REVIEW',1,'OUTCOME_UNKNOWN',null from inventory_shortage_events
+                """);
+    }
+}

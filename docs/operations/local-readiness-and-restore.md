@@ -50,3 +50,15 @@ readiness·권한 검증을 적용합니다.
 이 리허설과 CI 결과는 별도 기록입니다. 현재 코드의 PostgreSQL/Kafka 통합 검증은
 [Verification Matrix](../verification-matrix.md)를 참고합니다. 운영용 RPO/RTO, 실제 백업
 저장소 정책, 경보와 용량 기준은 운영 환경과 책임 범위를 정한 뒤 검증합니다.
+
+## V29 재고 알림 복원 리허설
+
+Docker와 Java 21 환경에서 `./gradlew integrationTest --tests '*StockRestoreIntegrationTest' --rerun-tasks`를 실행합니다.
+결과 XML에서 실행 1건, 실패·오류·건너뜀 0건을 확인합니다. Docker가 없어서 건너뛴 결과는 성공으로 집계하지 않습니다.
+
+테스트는 별도의 PostgreSQL 16 임시 컨테이너에서 V29까지 적용한 stock_source의 합성 데이터를
+pg_dump로 백업하고 비어 있는 stock_restored에 pg_restore로 복원합니다.
+두 DB의 14개 업무 테이블을 행 단위로 비교하고 REVIEW 상태, 외래 키와 감지 이력 변경 방지를 검사합니다.
+애플리케이션·Kafka·웹훅은 기동하지 않습니다. 덤프는 컨테이너와 함께 삭제됩니다.
+기존 로컬 DB와 Compose 리소스는 사용하지 않습니다. 실제 운영 데이터 규모, 장애 시 복구 시간,
+별도 호스트 복원이나 이후 버전 업그레이드는 이 테스트에서 확인하지 않습니다.
