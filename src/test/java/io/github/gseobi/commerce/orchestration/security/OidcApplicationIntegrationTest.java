@@ -194,6 +194,32 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
     }
 
     @Test
+    void offerReadIncludesDisabledSkusAndIsScopedToMerchant(@Autowired TenantCatalogApplication catalog)
+            throws Exception {
+        var first = store("FIRST");
+        var second = store("SECOND");
+        long merchant = first.merchantId();
+        long sku = catalog.registerSku(merchant, catalog.registerProduct(merchant, "Shirt"),
+                "SKU-1", new BigDecimal("10.00"), "KRW");
+        member(first, "actor-1", MembershipRole.VIEWER);
+        String token = "Bearer " + FIXTURE.token();
+        String suffix = "/catalog/skus/" + sku + "/offer";
+        String url = "/api/merchants/" + merchant + suffix;
+        String other = "/api/merchants/" + second.merchantId() + suffix;
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(get(other).header("Authorization", token)).andExpect(status().isForbidden());
+        member(second, "actor-1", MembershipRole.VIEWER);
+        mvc.perform(get(other).header("Authorization", token)).andExpect(status().isBadRequest());
+        mvc.perform(get(url).header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.sellable").value(true));
+        catalog.updateSkuOffer(merchant, sku, new BigDecimal("12.25"), "USD", false);
+        mvc.perform(get(url).header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.sellable").value(false))
+                .andExpect(jsonPath("$.data.currency").value("USD"))
+                .andExpect(jsonPath("$.data.unitPrice").value(12.25));
+    }
+
+    @Test
     void shortageThresholdRequiresWriteAndPreservesHistory(@Autowired TenantCatalogApplication catalog,
             @Autowired TenantStockBalances balances, @Autowired TenantStockShortages shortages) throws Exception {
         var store = store("FIRST");

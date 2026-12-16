@@ -364,6 +364,43 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
+  /api/merchants/{merchantId}/catalog/skus/{skuId}/offer:
+    get:
+      operationId: getMerchantSkuOffer
+      summary: Read current SKU offer
+      description: OIDC READ. Includes disabled SKUs. Missing and out-of-scope SKU IDs return 400.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - name: skuId
+          in: path
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        '200':
+          description: Current selling terms.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          unitPrice: {type: number, multipleOf: 0.01}
+                          currency: {type: string, pattern: '^[A-Z]{3}$'}
+                          sellable: {type: boolean}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
   /api/merchants/{merchantId}/stores/{storeId}/skus/{skuId}/availability:
     get:
       operationId: getMerchantSkuAvailability
