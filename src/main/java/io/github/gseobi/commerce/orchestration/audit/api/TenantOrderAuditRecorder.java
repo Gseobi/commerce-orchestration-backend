@@ -9,5 +9,7 @@ public interface TenantOrderAuditRecorder {
 
     void recordPaymentFailed(long merchantId, long orderId);
 
+    void recordStockShortageRequeued(long merchantId, long orderId, long outboxId, long deadLetterVersion, String actorId);
+
     void recordSettlementRequeued(long merchantId, long orderId, long outboxId, long deadLetterVersion, String actorId);
 }

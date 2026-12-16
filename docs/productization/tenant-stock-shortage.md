@@ -103,6 +103,18 @@ Kafka 발행은 중복될 수 있습니다. infrastructure가 notification::api�
 소비자 그룹 `commerce-tenant-stock-shortage`는 가맹점·스토어·주문·SKU·이동 ID와 수량이
 불변 감지 이력에 일치하는 요청만 저장합니다. V28 테이블은 이동 ID를 기본키와 외래키로 사용해
 중복 수신을 흡수합니다. 원본과 다른 메시지는 저장 없이 건너뜁니다.
-수신자 결정, 외부 채널 발송, 재고 전용 수동 재처리 API는 후속 작업입니다.
+외부 채널 발송은 별도로 설정합니다.
 
 Docker 검증 명령은 `./gradlew integrationTest --tests '*TenantStockDeliveryIntegrationTest' --tests '*TenantSettlementLeaseIntegrationTest' --tests '*TenantStockShortageIntegrationTest'`입니다.
+
+## Kafka 발행 실패 복구
+
+OIDC READ로 `GET /api/merchants/1/stock-shortage-dead-letters?afterOutboxId=0`을 호출합니다.
+가맹점의 재고 발행 실패만 ID 순으로 최대 100건 반환합니다. 마지막 outboxId로 다음 페이지를 조회합니다.
+브로커 장애를 해소한 뒤 WRITE 권한으로 목록의 ID와 버전을 사용합니다.
+
+`POST /api/merchants/1/stock-shortage-dead-letters/42/requeue?expectedVersion=3`
+
+204는 READY 재등록과 감사 기록의 커밋을 의미합니다. 발행기가 활성화되어야 처리됩니다.
+409이면 현재 목록을 다시 조회합니다. 이미 처리된 건, 정산 건, 타 가맹점 건은 재등록할 수 없습니다.
+웹훅 발송 결과가 불확실한 경우 이 경로로 재발송할 수 없습니다.
