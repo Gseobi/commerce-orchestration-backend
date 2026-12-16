@@ -41,3 +41,11 @@ group by i.status, i.failure_code;
 
 Docker 환경에서 `./gradlew integrationTest --tests '*StockWebhookIntegrationTest'`를 실행합니다.
 PostgreSQL을 사용하고 HTTP 클라이언트는 테스트 대역으로 교체합니다. 운영 TLS, 인증, 부하와 실수신 여부는 별도 검증합니다.
+
+## 수동 확인 목록
+
+OIDC READ 권한으로 `GET /api/merchants/1/stock-webhooks/manual-review?afterMovementId=0`을 호출합니다.
+REVIEW 건의 이동 ID, 상태, 시도 횟수, 안전한 실패 코드만 100건씩 반환합니다.
+마지막 movementId를 다음 요청의 커서로 전달합니다. 이전 이동이 나중에 REVIEW로 바뀔 수 있으므로
+새로 고칠 때는 0부터 다시 조회합니다. 알 수 없는 실패 코드는 UNKNOWN입니다.
+목록은 읽기 전용입니다. 수신처에서 중복 방지 키를 대조하기 전에는 다시 전송하지 않습니다.
