@@ -248,6 +248,41 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
     }
 
     @Test
+    void cancellingShipmentIsScopedAndDoesNotReversePaymentOrInventory(
+            @Autowired ShipmentPreparation shipping, @Autowired MerchantMembershipRepository memberships) {
+        var line = preparedLine();
+        var payment = line.payment();
+        long merchant = payment.merchant();
+        long foreign = merchants.registerMerchant(new MerchantRegistrationCommand("B", "B", "UTC")).id();
+        memberships.saveAndFlush(new MerchantMembership(merchant, "operator", MembershipRole.OPERATOR));
+        memberships.saveAndFlush(new MerchantMembership(foreign, "operator", MembershipRole.OPERATOR));
+        memberships.saveAndFlush(new MerchantMembership(merchant, "viewer", MembershipRole.VIEWER));
+        when(verifier.verify(any())).thenAnswer(invocation ->
+                Optional.of(new Evidence(invocation.getArgument(0), "fixture-line-approved")));
+        confirm(payment);
+        UUID key = UUID.randomUUID(), cancellation = UUID.randomUUID();
+        long id = shipping.prepare(merchant, "operator", payment.order(), key).shipmentId();
+        assertThat(shipping.status(merchant, "viewer", id)).contains(ShipmentPreparation.Status.PREPARED);
+        assertThat(shipping.status(foreign, "operator", id)).isEmpty();
+        assertThat(shipping.cancel(foreign, "operator", id, cancellation)).isFalse();
+        assertError(() -> shipping.cancel(merchant, "viewer", id, cancellation), ErrorCode.FORBIDDEN);
+        transactions.executeWithoutResult(tx -> {
+            assertThat(shipping.cancel(merchant, "operator", id, cancellation)).isTrue();
+            tx.setRollbackOnly();
+        });
+        assertThat(shipping.status(merchant, "viewer", id)).contains(ShipmentPreparation.Status.PREPARED);
+        assertThat(shipping.cancel(merchant, "operator", id, cancellation)).isTrue();
+        assertThat(shipping.cancel(merchant, "operator", id, cancellation)).isTrue();
+        assertThat(shipping.cancel(merchant, "operator", id, UUID.randomUUID())).isFalse();
+        assertThat(shipping.status(merchant, "viewer", id)).contains(ShipmentPreparation.Status.CANCELLED);
+        assertError(() -> shipping.prepare(merchant, "operator", payment.order(), key), ErrorCode.INVALID_ORDER_STATE);
+        assertThat(jdbc.queryForObject("select cancelled_by from tenant_shipments where id = ?", String.class, id))
+                .isEqualTo("operator");
+        assertThat(query.getOrder(merchant, payment.order()).status()).isEqualTo("PAID");
+        assertThat(balance(line)).contains(new StockBalance(8, 0));
+    }
+
+    @Test
     void existingApprovalEntryPointCommitsReservationsAndRejectsOppositeOutcome() {
         var line = preparedLine();
         var payment = line.payment();
