@@ -26,8 +26,10 @@ class StockRestoreIntegrationTest {
             DockerImageName.parse("postgres:16-alpine")).withDatabaseName("stock_source");
 
     @ParameterizedTest
-    @ValueSource(strings = {"29", "30", "32"})
+    @ValueSource(strings = {"29", "30", "32", "33", "34"})
     void restoresSeparateDatabaseAndPreservesDeliveryState(String version) throws Exception {
+        boolean shipping = Integer.parseInt(version) >= 32;
+        boolean cancelled = Integer.parseInt(version) >= 33;
         String sourceName = "source_v" + version;
         String targetName = "restored_v" + version;
         run("createdb", "-U", DB.getUsername(), sourceName);
@@ -43,7 +45,7 @@ class StockRestoreIntegrationTest {
                     values(2,1,1,'SKU-2',10,'KRW','{"size":"M","color":"blue"}')
                     """);
         }
-        if ("32".equals(version)) {
+        if (shipping) {
             original.update("insert into stock_webhook_review_acknowledgments(movement_id, actor_id) values(1,'ops')");
             original.update("update orders set status = 'PAID'");
             original.update("update inventory_stock_balances set on_hand = 3, reserved = 0");
@@ -59,6 +61,19 @@ class StockRestoreIntegrationTest {
             original.update("insert into tenant_parcels(merchant_id,order_id,shipment_id) values(1,1,1)");
             original.update("insert into tenant_parcel_lines values(1,1,1,1,2)");
         }
+        if (cancelled) {
+            String cancel = """
+                    update tenant_shipments set status = 'CANCELLED', cancelled_by = 'operator',
+                        cancellation_id = gen_random_uuid(), cancelled_at = statement_timestamp()
+                    """;
+            if ("34".equals(version)) {
+                assertThatThrownBy(() -> original.update(cancel + ", prepared_by = 'replacement'"))
+                        .isInstanceOf(DataIntegrityViolationException.class);
+                assertThatThrownBy(() -> original.update("update tenant_shipments set request_id = gen_random_uuid()"))
+                        .isInstanceOf(DataIntegrityViolationException.class);
+            }
+            assertThat(original.update(cancel)).isOne();
+        }
         String dump = "/tmp/stock-" + version + ".dump";
         run("pg_dump", "-U", DB.getUsername(), "-Fc", "-f", dump, sourceName);
         run("createdb", "-U", DB.getUsername(), targetName);
@@ -73,7 +88,7 @@ class StockRestoreIntegrationTest {
                 "tenant_order_lines", "inventory_stock_balances", "inventory_reservation_batches",
                 "inventory_reservation_items", "inventory_stock_movements", "inventory_shortage_thresholds",
                 "inventory_shortage_events", "outbox_events", "stock_shortage_notification_inbox"));
-        if ("32".equals(version)) {
+        if (shipping) {
             tables.addAll(List.of("stock_webhook_review_acknowledgments", "tenant_shipments",
                     "tenant_parcels", "tenant_parcel_lines"));
             assertThatThrownBy(() -> restored.update("delete from stock_webhook_review_acknowledgments"))
@@ -81,11 +96,21 @@ class StockRestoreIntegrationTest {
             assertThatThrownBy(() -> restored.update("update tenant_parcel_lines set quantity = 3"))
                     .isInstanceOf(DataIntegrityViolationException.class);
         }
+        if (cancelled) {
+            assertThatThrownBy(() -> restored.update("update tenant_shipments set cancelled_by = 'replacement'"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        }
+        if ("34".equals(version)) {
+            assertThatThrownBy(() -> restored.update("delete from tenant_parcel_lines"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            assertThatThrownBy(() -> restored.update("update tenant_parcels set shipment_id = shipment_id"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        }
         for (String table : tables) {
             String sql = "select row_to_json(t)::text from " + table + " t order by 1";
             var rows = original.queryForList(sql, String.class);
             boolean twoRows = (table.equals("catalog_skus") && !version.equals("29"))
-                    || (table.equals("inventory_stock_movements") && version.equals("32"));
+                    || (table.equals("inventory_stock_movements") && shipping);
             assertThat(rows).as(table).hasSize(twoRows ? 2 : 1);
             assertThat(restored.queryForList(sql, String.class)).as(table).isEqualTo(rows);
         }
