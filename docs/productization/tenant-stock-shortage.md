@@ -23,7 +23,7 @@ release로 가용량이 회복된 뒤 다시 임계치를 하향 통과하면 �
 V27은 기존 잔량/예약/이동을 변경하지 않는 두 테이블과 scoped FK/검사를 추가합니다.
 감지는 이동당 한 건이며 append-only입니다. 조회는 가맹점·스토어·SKU 범위와 이동 ID 커서를
 사용하고 한 번에 최대 100건을 반환합니다. 이력은 당시 임계치의 snapshot입니다.
-실제 채널 발송, 부족 해소 알림, 수동 재고 보정은 후속 범위입니다.
+부족 해소 알림, 수동 재고 보정은 후속 범위입니다.
 
 ## 검증 기준
 
@@ -77,6 +77,8 @@ PUT 본문은 `application/json`으로 `{"threshold":5}`처럼 전달합니다. 
 - 한 주문의 여러 SKU가 동시에 부족해질 수 있어 후속 소비자는 movementId로 중복을 판별해야 합니다.
 
 ## Kafka 발행과 알림 요청 수신
+
+수신 이후 [재고 부족 웹훅](stock-webhook.md)을 선택적으로 활성화할 수 있습니다.
 
 1. V28 마이그레이션을 적용하고 Kafka에 `commerce.tenant.stock.shortage` 토픽을 준비합니다.
 2. `KAFKA_BOOTSTRAP_SERVERS`와 `APP_TENANT_STOCK_SHORTAGE_ENABLED=true`를 설정하고 애플리케이션을 기동합니다.
