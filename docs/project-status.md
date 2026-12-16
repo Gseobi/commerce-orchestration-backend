@@ -15,7 +15,7 @@
 | 가맹점 정산 요청 | 승인·감사·outbox 원자 저장, Kafka 발행, `REQUESTED` 멱등 기록, relay lease 회수, DLQ 조회·재등록 HTTP, 운영자 권한 확인 및 성공 감사, V13 알림 intent | 지급·대사 |
 | 가맹점 알림·credential | V14 전용 worker, V15 수신처 참조, V16 provider credential 참조, V17 발송 대상 고정·활성 재확인 | 정산 발송 채널·수신처 주소 해석, 비밀 저장소 연동 |
 | 운영 | Micrometer counter, structured log, audit, SQL/runbook, Testcontainers | dashboard/alert rule, legacy outbox 및 알림의 stale PROCESSING 자동 회수 |
-| 상품·재고 | 내부 상품/SKU·주문 라인 가격 snapshot, V26 예약·확정·해제·이동 이력, OIDC 임계치·이력·발행 복구, Kafka 수신과 웹훅 | 공개 catalog/라인 주문/재고 보정 HTTP, 상품 옵션, 운영 수신처 검증, shipping/tracking, 비용/SLO 검증 |
+| 상품·재고 | 내부 상품/SKU·옵션 조합·주문 라인 가격 snapshot, V26 예약·확정·해제·이동 이력, OIDC 임계치·이력·발행 복구, Kafka 수신과 웹훅 | 공개 catalog/라인 주문/재고 보정 HTTP, 운영 수신처 검증, shipping/tracking, 비용/SLO 검증 |
 
 `Verified`는 해당 테스트 시나리오가 통과했다는 의미입니다. 실제 provider 운영,
 전체 multi-tenant API 격리, 장애 없는 운영이나 무취약성을 보장하지 않습니다.
