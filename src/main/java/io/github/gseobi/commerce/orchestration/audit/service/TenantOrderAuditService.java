@@ -33,6 +33,15 @@ class TenantOrderAuditService implements TenantOrderAuditRecorder {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
+    public void recordStockShortageRequeued(long merchantId, long orderId, long outboxId, long deadLetterVersion,
+            String actorId) {
+        record(merchantId, orderId, "TENANT_STOCK_SHORTAGE_REQUEUED",
+                "outboxId=%d deadLetterVersion=%d actorId=%s".formatted(outboxId, deadLetterVersion, actorId));
+    }
+
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
     public void recordSettlementRequeued(long merchantId, long orderId, long outboxId, long deadLetterVersion,
             String actorId) {
         record(merchantId, orderId, "TENANT_SETTLEMENT_REQUEUED",

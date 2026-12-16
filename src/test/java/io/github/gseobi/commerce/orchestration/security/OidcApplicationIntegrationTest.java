@@ -414,6 +414,64 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
     }
 
     @Test
+    void merchantStockShortageDeadLetterHttpChecksMembershipVersionAndAudit() throws Exception {
+        StoreView first = store("FIRST");
+        StoreView second = store("SECOND");
+        var viewer = member(first, "actor-1", MembershipRole.VIEWER);
+        member(first, "actor-2", MembershipRole.OPERATOR);
+        long outboxId = deadLetter(first);
+        long foreignOutboxId = deadLetter(second);
+        jdbc.update("""
+                update outbox_events set topic = 'commerce.tenant.stock.shortage', event_type = 'TENANT_STOCK_SHORTAGE'
+                where id in (?, ?)
+                """, outboxId, foreignOutboxId);
+        long settlementId = deadLetter(first);
+        String collection = "/api/merchants/" + first.merchantId() + "/stock-shortage-dead-letters";
+        String target = collection + "/" + outboxId + "/requeue";
+        String viewerToken = "Bearer " + FIXTURE.token();
+        String operatorToken = "Bearer " + FIXTURE.token(
+                FIXTURE.claims().subject("actor-2").build(), FIXTURE.key, "at+jwt");
+
+        mvc.perform(get(collection)).andExpect(status().isUnauthorized());
+        mvc.perform(get(collection).header("Authorization", viewerToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].outboxId").value(outboxId))
+                .andExpect(jsonPath("$.data[0].version").value(3))
+                .andExpect(jsonPath("$.data[0].failureCode").value("Timeout"))
+                .andExpect(jsonPath("$.data[0].payload").doesNotExist());
+        mvc.perform(get(collection).param("afterOutboxId", Long.toString(outboxId))
+                        .header("Authorization", viewerToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(post(target).param("expectedVersion", "3").header("Authorization", viewerToken))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/merchants/" + second.merchantId() + "/stock-shortage-dead-letters")
+                        .header("Authorization", operatorToken))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(collection + "/" + foreignOutboxId + "/requeue")
+                        .param("expectedVersion", "3").header("Authorization", operatorToken))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TENANT_STOCK_SHORTAGE_REQUEUE_CONFLICT"));
+        mvc.perform(post(collection + "/" + settlementId + "/requeue").param("expectedVersion", "3")
+                .header("Authorization", operatorToken)).andExpect(status().isConflict());
+        mvc.perform(post(target).header("Authorization", operatorToken)).andExpect(status().isBadRequest());
+        mvc.perform(post(target).param("expectedVersion", "2").header("Authorization", operatorToken))
+                .andExpect(status().isConflict());
+        mvc.perform(post(target).param("expectedVersion", "3").header("Authorization", operatorToken))
+                .andExpect(status().isNoContent());
+        mvc.perform(post(target).param("expectedVersion", "3").header("Authorization", operatorToken))
+                .andExpect(status().isConflict());
+        viewer.revoke();
+        memberships.saveAndFlush(viewer);
+        mvc.perform(get(collection).header("Authorization", viewerToken)).andExpect(status().isForbidden());
+        assertThat(jdbc.queryForObject("select status from outbox_events where id = ?", String.class, outboxId))
+                .isEqualTo("READY");
+        assertThat(jdbc.queryForObject("select status from outbox_events where id = ?", String.class, foreignOutboxId))
+                .isEqualTo("DEAD_LETTER");
+        assertThat(jdbc.queryForObject("""
+                select count(*) from audit_logs where action = 'TENANT_STOCK_SHORTAGE_REQUEUED' and merchant_id = ?
+                """, Long.class, first.merchantId())).isOne();
+    }
+
+    @Test
     void merchantOrderDetailUsesReadMembershipAndHidesForeignOrLegacyOrders() throws Exception {
         StoreView first = store("FIRST");
         StoreView second = store("SECOND");

@@ -479,7 +479,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ApiResponseSettlementDeadLetters'
+                $ref: '#/components/schemas/ApiResponseMerchantDeadLetters'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -494,6 +494,71 @@ paths:
       summary: Requeue an observed version of a settlement dead letter
       description: OIDC only. Active WRITE membership is required. Requeue and audit commit together.
       operationId: requeueMerchantSettlementDeadLetter
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - name: outboxId
+          in: path
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+        - name: expectedVersion
+          in: query
+          required: true
+          description: Version from the dead-letter list.
+          schema: {type: integer, format: int64, minimum: 0}
+      responses:
+        '204':
+          description: Requeued. The relay publishes the event asynchronously.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: No requeueable row matches the authorized merchant, Outbox ID and version.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/merchants/{merchantId}/stock-shortage-dead-letters:
+    get:
+      tags: [Merchant Stock Recovery]
+      summary: List a merchant's stock shortage dead letters
+      description: OIDC only. Active READ membership is required. Returns up to 100 rows in ascending Outbox ID order.
+      operationId: listMerchantStockShortageDeadLetters
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - name: afterOutboxId
+          in: query
+          description: Last Outbox ID on the previous page.
+          schema: {type: integer, format: int64, minimum: 0, default: 0}
+      responses:
+        '200':
+          description: Tenant stock shortage dead letters within the authorized merchant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseMerchantDeadLetters'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/merchants/{merchantId}/stock-shortage-dead-letters/{outboxId}/requeue:
+    post:
+      tags: [Merchant Stock Recovery]
+      summary: Requeue an observed version of a stock shortage dead letter
+      description: OIDC only. Active WRITE membership is required. Requeue and audit commit together.
+      operationId: requeueMerchantStockShortageDeadLetter
       security:
         - bearerAuth: []
       parameters:
@@ -1133,7 +1198,7 @@ components:
                 message: 서버 내부 오류가 발생했습니다.
                 data: null
   schemas:
-    ApiResponseSettlementDeadLetters:
+    ApiResponseMerchantDeadLetters:
       allOf:
         - $ref: '#/components/schemas/ApiResponseBase'
         - type: object
