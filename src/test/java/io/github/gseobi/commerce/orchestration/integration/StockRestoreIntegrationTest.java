@@ -26,7 +26,7 @@ class StockRestoreIntegrationTest {
             DockerImageName.parse("postgres:16-alpine")).withDatabaseName("stock_source");
 
     @ParameterizedTest
-    @ValueSource(strings = {"29", "30"})
+    @ValueSource(strings = {"29", "30", "32"})
     void restoresSeparateDatabaseAndPreservesDeliveryState(String version) throws Exception {
         String sourceName = "source_v" + version;
         String targetName = "restored_v" + version;
@@ -35,13 +35,29 @@ class StockRestoreIntegrationTest {
         Flyway.configure().dataSource(source).target("29").load().migrate();
         var original = new JdbcTemplate(source);
         seed(original);
-        if ("30".equals(version)) {
+        if (!"29".equals(version)) {
             Flyway.configure().dataSource(source).target(version).load().migrate();
             assertThat(original.queryForObject("select options::text from catalog_skus", String.class)).isEqualTo("{}");
             original.update("""
                     insert into catalog_skus(id,merchant_id,product_id,sku_code,unit_price,currency,options)
                     values(2,1,1,'SKU-2',10,'KRW','{"size":"M","color":"blue"}')
                     """);
+        }
+        if ("32".equals(version)) {
+            original.update("insert into stock_webhook_review_acknowledgments(movement_id, actor_id) values(1,'ops')");
+            original.update("update orders set status = 'PAID'");
+            original.update("update inventory_stock_balances set on_hand = 3, reserved = 0");
+            original.update("update inventory_reservation_batches set status = 'COMMITTED'");
+            original.update("""
+                    insert into inventory_stock_movements(merchant_id,order_id,sku_id,quantity,movement_kind)
+                    values(1,1,1,2,'COMMITTED')
+                    """);
+            original.update("""
+                    insert into tenant_shipments(merchant_id,order_id,store_id,request_id,prepared_by)
+                    values(1,1,1,gen_random_uuid(),'ops')
+                    """);
+            original.update("insert into tenant_parcels(merchant_id,order_id,shipment_id) values(1,1,1)");
+            original.update("insert into tenant_parcel_lines values(1,1,1,1,2)");
         }
         String dump = "/tmp/stock-" + version + ".dump";
         run("pg_dump", "-U", DB.getUsername(), "-Fc", "-f", dump, sourceName);
@@ -53,16 +69,27 @@ class StockRestoreIntegrationTest {
         assertThat(restored.queryForObject("""
                 select version from flyway_schema_history where success order by installed_rank desc limit 1
                 """, String.class)).isEqualTo(version);
-        for (String table : List.of("merchants", "stores", "catalog_products", "catalog_skus", "orders",
+        var tables = new java.util.ArrayList<>(List.of("merchants", "stores", "catalog_products", "catalog_skus", "orders",
                 "tenant_order_lines", "inventory_stock_balances", "inventory_reservation_batches",
                 "inventory_reservation_items", "inventory_stock_movements", "inventory_shortage_thresholds",
-                "inventory_shortage_events", "outbox_events", "stock_shortage_notification_inbox")) {
+                "inventory_shortage_events", "outbox_events", "stock_shortage_notification_inbox"));
+        if ("32".equals(version)) {
+            tables.addAll(List.of("stock_webhook_review_acknowledgments", "tenant_shipments",
+                    "tenant_parcels", "tenant_parcel_lines"));
+            assertThatThrownBy(() -> restored.update("delete from stock_webhook_review_acknowledgments"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            assertThatThrownBy(() -> restored.update("update tenant_parcel_lines set quantity = 3"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        }
+        for (String table : tables) {
             String sql = "select row_to_json(t)::text from " + table + " t order by 1";
             var rows = original.queryForList(sql, String.class);
-            assertThat(rows).as(table).hasSize(table.equals("catalog_skus") && version.equals("30") ? 2 : 1);
+            boolean twoRows = (table.equals("catalog_skus") && !version.equals("29"))
+                    || (table.equals("inventory_stock_movements") && version.equals("32"));
+            assertThat(rows).as(table).hasSize(twoRows ? 2 : 1);
             assertThat(restored.queryForList(sql, String.class)).as(table).isEqualTo(rows);
         }
-        if ("30".equals(version)) {
+        if (!"29".equals(version)) {
             assertThatThrownBy(() -> restored.update("update catalog_skus set options = '{}' where id = 2"))
                     .isInstanceOf(DataIntegrityViolationException.class);
             assertThatThrownBy(() -> restored.update("""
