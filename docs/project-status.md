@@ -1,6 +1,6 @@
 # Project Status / 현재 구현 기준선
 
-- 구현 기준: V27 내부 재고 부족 임계치·감지 이력. 공개 HTTP 범위는 OpenAPI를 따릅니다.
+- 구현 기준: V29 재고 부족 감지·발행 복구·HTTPS 웹훅. 공개 HTTP 범위는 OpenAPI를 따릅니다.
 - 제품화 단계: `P0 In Progress`. 실서비스 출시 완료가 아닙니다.
 
 ## Implemented / 구현된 범위
@@ -11,11 +11,11 @@
 | Merchant foundation | merchant/store, timezone, 기본 수동 복구 정책 snapshot, V7 | 영업 시간·휴일·사업자별 자동 복구 정책 |
 | Membership | V8, VIEWER READ / OPERATOR READ·WRITE, revoke/정지 차단, V18 내부 OPERATOR 초기 등록·회수·감사 | 가입·초대·공개 membership 관리 API |
 | OIDC security | RS256, 고정 JWKS, issuer/audience/claim/typ 검증, canonical actorId | 실제 IdP 연결, 로그인 UI/client, 즉시 token revoke |
-| Tenant boundary | 스토어·주문 상세·정산 DLQ 조회, V9 owner/LEGACY guard, 내부 주문 조회·생성·결제 전 취소 및 V10 스토어 snapshot | 실제 가맹점 알림 전송, 정산 지급 및 SaaS HTTP 전파 |
+| Tenant boundary | 스토어·주문 상세·정산 DLQ 조회, V9 owner/LEGACY guard, 내부 주문 조회·생성·결제 전 취소 및 V10 스토어 snapshot | 운영 수신처 전송 검증, 정산 지급 및 SaaS HTTP 전파 |
 | 가맹점 정산 요청 | 승인·감사·outbox 원자 저장, Kafka 발행, `REQUESTED` 멱등 기록, relay lease 회수, DLQ 조회·재등록 HTTP, 운영자 권한 확인 및 성공 감사, V13 알림 intent | 지급·대사 |
-| 가맹점 알림·credential | V14 전용 worker, V15 수신처 참조, V16 provider credential 참조, V17 발송 대상 고정·활성 재확인 | 실제 발송 채널·수신처 주소 해석, 비밀 저장소 연동 |
+| 가맹점 알림·credential | V14 전용 worker, V15 수신처 참조, V16 provider credential 참조, V17 발송 대상 고정·활성 재확인 | 정산 발송 채널·수신처 주소 해석, 비밀 저장소 연동 |
 | 운영 | Micrometer counter, structured log, audit, SQL/runbook, Testcontainers | dashboard/alert rule, legacy outbox 및 알림의 stale PROCESSING 자동 회수 |
-| 상품·재고 | 내부 상품/SKU·주문 라인 가격 snapshot, V26 예약·확정·해제·이동 이력, V27 스토어/SKU별 부족 임계치·하향 통과 이력 | 공개 catalog/라인 주문/재고 HTTP, 상품 옵션, 실제 부족 알림·채널, shipping/tracking, 비용/SLO 검증 |
+| 상품·재고 | 내부 상품/SKU·주문 라인 가격 snapshot, V26 예약·확정·해제·이동 이력, OIDC 임계치·이력·발행 복구, Kafka 수신과 웹훅 | 공개 catalog/라인 주문/재고 보정 HTTP, 상품 옵션, 운영 수신처 검증, shipping/tracking, 비용/SLO 검증 |
 
 `Verified`는 해당 테스트 시나리오가 통과했다는 의미입니다. 실제 provider 운영,
 전체 multi-tenant API 격리, 장애 없는 운영이나 무취약성을 보장하지 않습니다.
@@ -30,7 +30,7 @@
 
 `demo`는 production identity가 아닙니다. `prod`/`production` + demo는 startup 실패입니다.
 OIDC에서 invalid/missing token은 protected 요청에 `401`이며, token의 role/scope/merchantId로
-권한을 만들지 않습니다. OIDC 업무 경로는 [스토어 조회](productization/merchant-tenant-http-access.md), [주문 상세](productization/tenant-order-read-boundary.md), [주문 생성](productization/tenant-order-write-boundary.md#oidc-주문-생성), [정산 DLQ 조회·재등록](flows/tenant-settlement-request.md#운영자-http)입니다.
+권한을 만들지 않습니다. OIDC 업무 경로는 [스토어 조회](productization/merchant-tenant-http-access.md), [주문 상세](productization/tenant-order-read-boundary.md), [주문 생성](productization/tenant-order-write-boundary.md#oidc-주문-생성), [정산 DLQ 조회·재등록](flows/tenant-settlement-request.md#운영자-http), [재고 운영](productization/tenant-stock-shortage.md) 등을 포함합니다.
 외부 JWKS rotation은 fixture로 검증했지만 demo signing-key rotation은 미구현입니다.
 
 ## Local Verification / 재현 명령
@@ -61,8 +61,7 @@ capability 근거는 [Verification Matrix](verification-matrix.md)에서 확인�
 
 ## Next Unit / 다음 개발 단위
 
-V27은 [내부 부족 감지](productization/tenant-stock-shortage.md)까지 연결했습니다.
-다음 재고 단위는 감지 이력의 전달·운영 노출 계약이며, 실제 채널과 공개 API는 별도로 검증합니다.
+V29 이후에는 [진척도와 다음 작업 순서](productization/saas-progress.md)에 따라 상품 옵션, 웹훅 REVIEW 조회, 복원 리허설을 병행합니다.
 아래 HB 기록은 기존 보강 흐름의 설명이며 상품·재고 구현 범위는 위 표를 따릅니다.
 
 읽기 전용 merchant-scoped store HTTP slice와 membership adapter를 구현했습니다.

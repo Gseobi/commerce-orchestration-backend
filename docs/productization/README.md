@@ -31,7 +31,7 @@
 - metrics, structured logs, audit 기록
 - Spring Modulith 경계 검증
 - PostgreSQL, Kafka, Testcontainers 기반 통합 테스트 구조
-- V23~V27 내부 상품·주문 라인·재고 예약/이동 및 부족 임계치·감지 이력 (실제 발송 제외)
+- V23~V29 상품·주문 라인·재고 예약과 부족 감지, Kafka 수신, 선택형 HTTPS 웹훅
 - merchant/store core model, timezone, 기본 수동 복구 정책 snapshot
 - merchant-scoped store repository query와 cross-tenant 조회 차단
 - merchant membership의 VIEWER/OPERATOR 권한 확인 및 revoke/정지 사업자 접근 차단
@@ -45,8 +45,8 @@
 ### Not implemented
 
 - 이미 공개된 OIDC 경로의 범위를 넘어서는 테넌트 HTTP와 외부 시스템 연결
-- 상품 옵션과 공개 catalog/재고 운영 HTTP
-- 재고 보정·자동 예약 만료와 실제 부족 알림 발송
+- 상품 옵션과 공개 catalog·재고 보정 HTTP
+- 재고 보정·자동 예약 만료와 운영 수신처 검증
 - 실제 PG credential 관리와 provider별 production adapter
 - 실제 환불/부분 환불과 provider callback 처리
 - 사업자별 영업 시간과 복구 정책
@@ -105,7 +105,7 @@ Current progress:
 - 읽기 전용 store HTTP slice와 `merchant::api` READ membership adapter
 
 OIDC에서 권한을 확인한 가맹점 운영 경로는 주문 상세·생성·결제 전 취소, 정산 DLQ 조회·재등록,
-알림 수동 검토 조회입니다. OIDC 초대 수락과 내부 초대 취소도 구현했습니다.
+알림 수동 검토 조회, 재고 부족 이력·임계치·발행 실패 관리입니다. OIDC 초대 수락과 내부 초대 취소도 구현했습니다.
 실제 IdP production 연결, 공개 발급·취소, 전체 하위 거래의 소유권 전파는 후속 범위입니다.
 
 1. merchant/store 모델, 활성 상태, timezone, 기본 운영 정책
@@ -125,7 +125,8 @@ Status: `In Progress`
 
 내부 상품·SKU/주문 가격 스냅샷, V26 예약·확정·해제,
 [V27 부족 임계치와 감지 이력](tenant-stock-shortage.md)을 구현했습니다.
-공개 운영 HTTP, 옵션, 실제 부족 알림 발송은 후속 범위입니다.
+OIDC로 임계치와 감지 이력, 발행 실패를 관리합니다. V28 수신 이후 V29 [웹훅](stock-webhook.md)을 켤 수 있습니다.
+상품 옵션과 운영 수신처 검증은 남았습니다.
 
 1. product, option, SKU, 판매 상태
 2. order line과 주문 시점 가격 snapshot
@@ -141,7 +142,7 @@ Exit criteria:
 
 ### P2 - Notification channels
 
-Status: `Planned`
+Status: `In Progress`
 
 1. channel-neutral notification port와 template model
 2. email/SMS/메신저 adapter 중 한 개의 production candidate
@@ -155,7 +156,7 @@ Exit criteria:
 
 ### P3 - Payment provider platform
 
-Status: `Planned`
+Status: `In Progress`
 
 1. provider registry와 capability model
 2. merchant별 provider account/credential reference
@@ -172,7 +173,7 @@ Exit criteria:
 
 ### P4 - Recovery policy
 
-Status: `Planned`
+Status: `In Progress`
 
 1. merchant timezone, 영업 시간, 휴일/비지타임 정책
 2. failure category별 retry, hold, manual review, refund policy
@@ -202,7 +203,7 @@ Exit criteria:
 
 ### P6 - Operability and release readiness
 
-Status: `Planned`
+Status: `In Progress`
 
 1. Prometheus alert rules와 운영 dashboard
 2. backup/restore, migration rollback, disaster recovery rehearsal
