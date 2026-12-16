@@ -55,6 +55,27 @@ class TenantStockBalanceService implements TenantStockBalances {
                 .optional();
     }
 
+    @Override
+    public Optional<Availability> availability(long merchantId, long storeId, long skuId) {
+        validateScope(merchantId, storeId, skuId);
+        stores.lockActiveStore(merchantId, storeId);
+        return jdbc.sql("""
+                select b.on_hand, b.reserved, t.threshold
+                from inventory_stock_balances b
+                left join inventory_shortage_thresholds t using (merchant_id, store_id, sku_id)
+                where b.merchant_id = :merchantId and b.store_id = :storeId and b.sku_id = :skuId
+                """)
+                .param("merchantId", merchantId).param("storeId", storeId).param("skuId", skuId)
+                .query((row, index) -> {
+                    long onHand = row.getLong("on_hand");
+                    long reserved = row.getLong("reserved");
+                    Long threshold = row.getObject("threshold", Long.class);
+                    long available = onHand - reserved;
+                    return new Availability(onHand, reserved, available, threshold,
+                            threshold != null && available <= threshold);
+                }).optional();
+    }
+
     private static void validateScope(long merchantId, long storeId, long skuId) {
         if (merchantId <= 0 || storeId <= 0 || skuId <= 0) {
             throw new IllegalArgumentException("Stock scope identifiers must be positive");
