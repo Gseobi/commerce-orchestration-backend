@@ -37,6 +37,11 @@ app:
       secret: ${JWT_SECRET:commerce-orchestration-demo-secret-key-2026}
       access-token-validity-seconds: 3600
       issuer: commerce-orchestration-backend
+  stock-webhook:
+    enabled: ${APP_STOCK_WEBHOOK_ENABLED:false}
+    merchant-id: ${APP_STOCK_WEBHOOK_MERCHANT_ID:0}
+    url: ${APP_STOCK_WEBHOOK_URL:}
+    token: ${APP_STOCK_WEBHOOK_TOKEN:}
   tenant-stock-shortage:
     enabled: ${APP_TENANT_STOCK_SHORTAGE_ENABLED:false}
     lease: ${APP_TENANT_STOCK_SHORTAGE_LEASE:90s}

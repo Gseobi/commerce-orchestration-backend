@@ -41,6 +41,7 @@ INTEGRATION_OWNERS = {
     "TenantPaymentApprovalIntegrationTest": {"payment", "orchestration", "order", "outbox", "audit", "inventory", "catalog"},
     "TenantPaymentApprovalRequestIntegrationTest": {"payment", "orchestration", "order", "merchant"},
     "TenantPaymentPreparationIntegrationTest": {"payment", "orchestration", "order", "audit"},
+    "StockWebhookIntegrationTest": {"inventory", "catalog", "order", "merchant", "notification"},
     "TenantStockDeliveryIntegrationTest": {"inventory", "catalog", "order", "merchant", "outbox", "notification", "infrastructure"},
     "TenantSettlementLeaseIntegrationTest": {"outbox", "infrastructure", "admin", "order", "settlement", "inventory"},
 }
