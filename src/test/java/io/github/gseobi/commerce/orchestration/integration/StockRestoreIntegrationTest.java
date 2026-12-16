@@ -6,7 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.List;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -24,29 +25,50 @@ class StockRestoreIntegrationTest {
     private static final PostgreSQLContainer<?> DB = new PostgreSQLContainer<>(
             DockerImageName.parse("postgres:16-alpine")).withDatabaseName("stock_source");
 
-    @Test
-    void restoresV29IntoSeparateDatabaseAndPreservesDeliveryState() throws Exception {
-        var source = database("stock_source");
+    @ParameterizedTest
+    @ValueSource(strings = {"29", "30"})
+    void restoresSeparateDatabaseAndPreservesDeliveryState(String version) throws Exception {
+        String sourceName = "source_v" + version;
+        String targetName = "restored_v" + version;
+        run("createdb", "-U", DB.getUsername(), sourceName);
+        var source = database(sourceName);
         Flyway.configure().dataSource(source).target("29").load().migrate();
         var original = new JdbcTemplate(source);
         seed(original);
-        run("pg_dump", "-U", DB.getUsername(), "-Fc", "-f", "/tmp/stock.dump", "stock_source");
-        run("createdb", "-U", DB.getUsername(), "stock_restored");
+        if ("30".equals(version)) {
+            Flyway.configure().dataSource(source).target(version).load().migrate();
+            assertThat(original.queryForObject("select options::text from catalog_skus", String.class)).isEqualTo("{}");
+            original.update("""
+                    insert into catalog_skus(id,merchant_id,product_id,sku_code,unit_price,currency,options)
+                    values(2,1,1,'SKU-2',10,'KRW','{"size":"M","color":"blue"}')
+                    """);
+        }
+        String dump = "/tmp/stock-" + version + ".dump";
+        run("pg_dump", "-U", DB.getUsername(), "-Fc", "-f", dump, sourceName);
+        run("createdb", "-U", DB.getUsername(), targetName);
         run("pg_restore", "-U", DB.getUsername(), "--exit-on-error", "--single-transaction",
-                "-d", "stock_restored", "/tmp/stock.dump");
+                "-d", targetName, dump);
 
-        var restored = new JdbcTemplate(database("stock_restored"));
+        var restored = new JdbcTemplate(database(targetName));
         assertThat(restored.queryForObject("""
                 select version from flyway_schema_history where success order by installed_rank desc limit 1
-                """, String.class)).isEqualTo("29");
+                """, String.class)).isEqualTo(version);
         for (String table : List.of("merchants", "stores", "catalog_products", "catalog_skus", "orders",
                 "tenant_order_lines", "inventory_stock_balances", "inventory_reservation_batches",
                 "inventory_reservation_items", "inventory_stock_movements", "inventory_shortage_thresholds",
                 "inventory_shortage_events", "outbox_events", "stock_shortage_notification_inbox")) {
-            String sql = "select row_to_json(t)::text from " + table + " t";
+            String sql = "select row_to_json(t)::text from " + table + " t order by 1";
             var rows = original.queryForList(sql, String.class);
-            assertThat(rows).as(table).hasSize(1);
+            assertThat(rows).as(table).hasSize(table.equals("catalog_skus") && version.equals("30") ? 2 : 1);
             assertThat(restored.queryForList(sql, String.class)).as(table).isEqualTo(rows);
+        }
+        if ("30".equals(version)) {
+            assertThatThrownBy(() -> restored.update("update catalog_skus set options = '{}' where id = 2"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            assertThatThrownBy(() -> restored.update("""
+                    insert into catalog_skus(id,merchant_id,product_id,sku_code,unit_price,currency,options)
+                    values(3,1,1,'SKU-3',10,'KRW','{"color":"blue","size":"M"}')
+                    """)).isInstanceOf(DataIntegrityViolationException.class);
         }
         assertThatThrownBy(() -> restored.update(
                 "insert into stock_shortage_notification_inbox(movement_id) values (99999)"))
