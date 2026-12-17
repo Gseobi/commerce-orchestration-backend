@@ -111,6 +111,43 @@ class TenantCatalogSkuIntegrationTest extends TestcontainersIntegrationSupport {
     }
 
     @Test
+    void onlyOneConcurrentEditorCanReplaceTheSameVersion() throws Exception {
+        long merchant = merchant("catalog-race");
+        long sku = catalog.registerSku(merchant, catalog.registerProduct(merchant, "Shirt"), "RACE", PRICE, "KRW");
+        var gate = new java.util.concurrent.CyclicBarrier(2);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var edits = new java.util.ArrayList<java.util.concurrent.Future<BigDecimal>>();
+            for (String value : java.util.List.of("17.00", "23.00")) {
+                edits.add(pool.submit(() -> {
+                    var price = new BigDecimal(value);
+                    long version = catalog.offer(merchant, sku).version();
+                    gate.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                    try {
+                        catalog.updateSkuOffer(merchant, sku, price, "KRW", true, version);
+                        return price;
+                    } catch (BusinessException conflict) {
+                        assertThat(conflict.getErrorCode()).isEqualTo(ErrorCode.SKU_OFFER_CONFLICT);
+                        return null;
+                    }
+                }));
+            }
+            var winners = new java.util.ArrayList<BigDecimal>();
+            for (var edit : edits) {
+                var price = edit.get(15, java.util.concurrent.TimeUnit.SECONDS);
+                if (price != null) {
+                    winners.add(price);
+                }
+            }
+            var current = catalog.offer(merchant, sku);
+            assertThat(current.version()).isOne();
+            assertThat(winners).containsExactly(current.unitPrice());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void snapshotHoldsOfferThroughCallerTransactionAndExcludesInactiveSkus() {
         long merchant = merchant("catalog-lock");
         long product = catalog.registerProduct(merchant, "Shirt");
