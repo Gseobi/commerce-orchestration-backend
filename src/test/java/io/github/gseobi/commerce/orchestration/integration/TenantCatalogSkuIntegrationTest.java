@@ -87,7 +87,7 @@ class TenantCatalogSkuIntegrationTest extends TestcontainersIntegrationSupport {
                 insert into catalog_skus (merchant_id, product_id, sku_code, unit_price, currency)
                 values (?, ?, 'SKU-2', ?, 'KRW')
                 """, second, firstProduct, PRICE)).isInstanceOf(DataIntegrityViolationException.class);
-        assertThatThrownBy(() -> catalog.updateSkuOffer(second, firstSku, PRICE, "KRW", false))
+        assertThatThrownBy(() -> catalog.updateSkuOffer(second, firstSku, PRICE, "KRW", false, 0))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("Catalog SKU is unavailable");
         assertThatThrownBy(() -> snapshot(second, firstSku)).isInstanceOf(BusinessException.class)
@@ -129,15 +129,15 @@ class TenantCatalogSkuIntegrationTest extends TestcontainersIntegrationSupport {
 
             assertThatThrownBy(() -> concurrent.executeWithoutResult(attempt -> {
                 jdbc.execute("set local lock_timeout = '250ms'");
-                catalog.updateSkuOffer(merchant, sku, changedPrice, "KRW", true);
+                catalog.updateSkuOffer(merchant, sku, changedPrice, "KRW", true, 0);
             })).hasRootCauseInstanceOf(SQLException.class)
                     .rootCause().satisfies(error -> assertThat(((SQLException) error).getSQLState()).isEqualTo("55P03"));
         });
 
-        catalog.updateSkuOffer(merchant, sku, changedPrice, "KRW", true);
+        catalog.updateSkuOffer(merchant, sku, changedPrice, "KRW", true, 0);
         assertThat(snapshot(merchant, sku).unitPrice()).isEqualByComparingTo(changedPrice);
 
-        catalog.updateSkuOffer(merchant, sku, changedPrice, "KRW", false);
+        catalog.updateSkuOffer(merchant, sku, changedPrice, "KRW", false, 1);
         assertThatThrownBy(() -> snapshot(merchant, sku)).isInstanceOf(BusinessException.class)
                 .hasMessage("Catalog SKU is unavailable");
         assertThatThrownBy(() -> catalog.registerSku(merchant, product, "SKU-LOCK", PRICE, "KRW"))

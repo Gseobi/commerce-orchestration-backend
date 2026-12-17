@@ -392,6 +392,7 @@ paths:
                         properties:
                           unitPrice: {type: number, multipleOf: 0.01}
                           currency: {type: string, pattern: '^[A-Z]{3}$'}
+                          version: {type: integer, format: int64, minimum: 0}
                           sellable: {type: boolean}
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -401,6 +402,42 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+    put:
+      operationId: replaceMerchantSkuOffer
+      summary: Replace selling terms with OIDC WRITE and the version returned by GET
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - name: skuId
+          in: path
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+      requestBody:
+        required: true
+        description: Maximum 1024 bytes.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, unitPrice, currency, sellable]
+              properties:
+                version: {type: integer, format: int64, minimum: 0}
+                unitPrice: {type: number, minimum: 0.01, multipleOf: 0.01, maximum: 9999999999999999.99}
+                currency: {type: string, pattern: '^[A-Z]{3}$'}
+                sellable: {type: boolean}
+      responses:
+        '204':
+          description: Updated. Read the new version before another edit.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Stale SKU offer version. Fetch current terms and review changes.
   /api/merchants/{merchantId}/stores/{storeId}/skus/{skuId}/availability:
     get:
       operationId: getMerchantSkuAvailability

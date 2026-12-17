@@ -129,34 +129,37 @@ class TenantCatalogService implements TenantCatalogApplication, CatalogOrderRead
     public Offer offer(long merchantId, long skuId) {
         merchants.lockActiveMerchant(merchantId);
         return jdbc.sql("""
-                select unit_price, currency, sellable from catalog_skus
+                select unit_price, currency, sellable, offer_version from catalog_skus
                 where merchant_id = :merchantId and id = :skuId
                 """)
                 .param("merchantId", merchantId)
                 .param("skuId", skuId)
                 .query((row, index) -> new Offer(row.getBigDecimal("unit_price"),
-                        row.getString("currency"), row.getBoolean("sellable")))
+                        row.getString("currency"), row.getBoolean("sellable"), row.getLong("offer_version")))
                 .optional()
                 .orElseThrow(TenantCatalogService::unavailableSku);
     }
 
     @Override
-    public void updateSkuOffer(long merchantId, long skuId, BigDecimal unitPrice, String currency, boolean sellable) {
+    public void updateSkuOffer(long merchantId, long skuId, BigDecimal unitPrice, String currency, boolean sellable, long expectedVersion) {
         validateOffer(unitPrice, currency);
         merchants.lockActiveMerchant(merchantId);
 
         int updated = jdbc.sql("""
-                update catalog_skus set unit_price = :unitPrice, currency = :currency, sellable = :sellable
-                where merchant_id = :merchantId and id = :skuId
+                update catalog_skus set unit_price = :unitPrice, currency = :currency, sellable = :sellable,
+                    offer_version = offer_version + 1
+                where merchant_id = :merchantId and id = :skuId and offer_version = :expected
                 """)
                 .param("unitPrice", unitPrice)
                 .param("currency", currency)
                 .param("sellable", sellable)
+                .param("expected", expectedVersion)
                 .param("merchantId", merchantId)
                 .param("skuId", skuId)
                 .update();
         if (updated == 0) {
-            throw unavailableSku();
+            offer(merchantId, skuId); // Keep missing and foreign SKUs indistinguishable.
+            throw new BusinessException(ErrorCode.SKU_OFFER_CONFLICT);
         }
     }
 

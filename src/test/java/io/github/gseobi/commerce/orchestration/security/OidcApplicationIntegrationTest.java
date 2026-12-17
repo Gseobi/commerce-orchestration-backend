@@ -212,11 +212,41 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
         mvc.perform(get(other).header("Authorization", token)).andExpect(status().isBadRequest());
         mvc.perform(get(url).header("Authorization", token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.sellable").value(true));
-        catalog.updateSkuOffer(merchant, sku, new BigDecimal("12.25"), "USD", false);
+        catalog.updateSkuOffer(merchant, sku, new BigDecimal("12.25"), "USD", false, 0);
         mvc.perform(get(url).header("Authorization", token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.sellable").value(false))
                 .andExpect(jsonPath("$.data.currency").value("USD"))
                 .andExpect(jsonPath("$.data.unitPrice").value(12.25));
+    }
+
+    @Test
+    void offerWriteRequiresCurrentVersionAndOperator(@Autowired TenantCatalogApplication catalog) throws Exception {
+        var shop = store("FIRST");
+        long merchant = shop.merchantId();
+        long sku = catalog.registerSku(merchant, catalog.registerProduct(merchant, "Shirt"),
+                "SKU-1", new BigDecimal("10.00"), "KRW");
+        member(shop, "actor-1", MembershipRole.OPERATOR);
+        member(shop, "actor-2", MembershipRole.VIEWER);
+        String operator = "Bearer " + FIXTURE.token();
+        String viewer = "Bearer " + FIXTURE.token(FIXTURE.claims().subject("actor-2").build(), FIXTURE.key, "at+jwt");
+        String url = "/api/merchants/" + merchant + "/catalog/skus/" + sku + "/offer";
+        String body = """
+                {"unitPrice":15.25,"currency":"USD","sellable":false,"version":0}
+                """;
+        mvc.perform(put(url).header("Authorization", viewer).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        for (String bad : java.util.List.of("{}", body.replace("15.25", "0"), body.replace("false", "1"),
+                body.replace(":0}", ":0,\"version\":0}"))) {
+            mvc.perform(put(url).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON).content(bad))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(put(url).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isNoContent());
+        mvc.perform(put(url).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON)
+                .content(body.replace("15.25", "20"))).andExpect(status().isConflict());
+        mvc.perform(get(url).header("Authorization", viewer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(1))
+                .andExpect(jsonPath("$.data.unitPrice").value(15.25));
     }
 
     @Test
