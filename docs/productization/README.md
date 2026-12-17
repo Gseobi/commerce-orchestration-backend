@@ -190,7 +190,7 @@ Exit criteria:
 
 Status: `In Progress`
 
-[V32 전량 출고 준비](tenant-shipping-tracking-contract.md)까지 구현했습니다.
+[전량 출고 준비·취소·이력 보호](tenant-shipping-tracking-contract.md)를 구현했습니다. [재출고와 복구 정책](recovery-and-redispatch.md)은 설계 단계입니다.
 
 1. shipment, parcel, address snapshot, tracking number
 2. carrier-neutral registration/cancel/tracking port

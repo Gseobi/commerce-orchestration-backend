@@ -260,6 +260,10 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
         when(verifier.verify(any())).thenAnswer(invocation ->
                 Optional.of(new Evidence(invocation.getArgument(0), "fixture-line-approved")));
         confirm(payment);
+        String requests = """
+                select id from outbox_events where order_id = ? and event_type = 'TENANT_SETTLEMENT_REQUESTED'
+                """;
+        Long originalRequest = jdbc.queryForObject(requests, Long.class, payment.order());
         UUID key = UUID.randomUUID(), cancellation = UUID.randomUUID();
         long id = shipping.prepare(merchant, "operator", payment.order(), key).shipmentId();
         assertThat(shipping.status(merchant, "viewer", id)).contains(ShipmentPreparation.Status.PREPARED);
@@ -276,6 +280,15 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
         assertThat(shipping.cancel(merchant, "operator", id, UUID.randomUUID())).isFalse();
         assertThat(shipping.status(merchant, "viewer", id)).contains(ShipmentPreparation.Status.CANCELLED);
         assertError(() -> shipping.prepare(merchant, "operator", payment.order(), key), ErrorCode.INVALID_ORDER_STATE);
+        assertError(() -> shipping.prepare(merchant, "operator", payment.order(), UUID.randomUUID()),
+                ErrorCode.INVALID_ORDER_STATE);
+        assertThat(jdbc.queryForObject("select status from payments where id = ?", String.class, payment.id()))
+                .isEqualTo("APPROVED");
+        assertThat(stockMovements(line)).containsExactly("RESERVED", "COMMITTED");
+        assertThat(jdbc.queryForList(requests, Long.class, payment.order())).containsExactly(originalRequest);
+        Awaitility.await().atMost(awaitTimeout()).untilAsserted(() ->
+                assertThat(jdbc.queryForList("select status from settlements where merchant_id = ? and order_id = ?",
+                        String.class, merchant, payment.order())).containsExactly("REQUESTED"));
         assertThat(jdbc.queryForObject("select cancelled_by from tenant_shipments where id = ?", String.class, id))
                 .isEqualTo("operator");
         assertThat(query.getOrder(merchant, payment.order()).status()).isEqualTo("PAID");
