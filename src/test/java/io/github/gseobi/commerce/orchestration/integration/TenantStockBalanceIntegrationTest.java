@@ -61,7 +61,7 @@ class TenantStockBalanceIntegrationTest extends TestcontainersIntegrationSupport
                 });
 
         assertThat(stock.find(tenant.merchant(), secondStore, tenant.sku())).isEmpty();
-        catalog.updateSkuOffer(tenant.merchant(), tenant.sku(), new BigDecimal("10.00"), "KRW", false);
+        catalog.updateSkuOffer(tenant.merchant(), tenant.sku(), new BigDecimal("10.00"), "KRW", false, 0);
         assertThat(stock.open(tenant.merchant(), secondStore, tenant.sku(), 0)).isTrue();
         assertThat(stock.find(tenant.merchant(), secondStore, tenant.sku())).contains(new StockBalance(0, 0));
     }

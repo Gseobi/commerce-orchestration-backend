@@ -147,7 +147,7 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
         assertThat(order.lines().getFirst().productName()).isEqualTo("Product SKU-A");
         assertThat(jdbc.queryForObject("select count(*) from tenant_order_lines", Long.class)).isEqualTo(2L);
 
-        catalog.updateSkuOffer(merchant, first, new BigDecimal("99.00"), "USD", false);
+        catalog.updateSkuOffer(merchant, first, new BigDecimal("99.00"), "USD", false, 0);
         assertThat(commands.createLineOrder(merchant, key, lineCommand(store, new Item(first, 3), new Item(second, 2))))
                 .isEqualTo(order);
         assertThat(catalog.skuOptions(merchant, first)).containsEntry("size", "M");
