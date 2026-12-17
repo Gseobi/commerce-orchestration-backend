@@ -126,6 +126,21 @@ class TenantCatalogService implements TenantCatalogApplication, CatalogOrderRead
     }
 
     @Override
+    public Offer offer(long merchantId, long skuId) {
+        merchants.lockActiveMerchant(merchantId);
+        return jdbc.sql("""
+                select unit_price, currency, sellable from catalog_skus
+                where merchant_id = :merchantId and id = :skuId
+                """)
+                .param("merchantId", merchantId)
+                .param("skuId", skuId)
+                .query((row, index) -> new Offer(row.getBigDecimal("unit_price"),
+                        row.getString("currency"), row.getBoolean("sellable")))
+                .optional()
+                .orElseThrow(TenantCatalogService::unavailableSku);
+    }
+
+    @Override
     public void updateSkuOffer(long merchantId, long skuId, BigDecimal unitPrice, String currency, boolean sellable) {
         validateOffer(unitPrice, currency);
         merchants.lockActiveMerchant(merchantId);

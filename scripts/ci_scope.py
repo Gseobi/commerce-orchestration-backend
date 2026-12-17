@@ -34,7 +34,7 @@ INTEGRATION_OWNERS = {
     "TenantStockReservationIntegrationTest": {"inventory", "order", "catalog", "merchant"},
     "TenantOrderCommandIntegrationTest": {"order", "merchant"},
     "TenantOrderQueryIntegrationTest": {"order", "merchant"},
-    "OidcApplicationIntegrationTest": {"security", "admin", "order", "notification", "outbox", "merchant"},
+    "OidcApplicationIntegrationTest": {"catalog", "security", "admin", "order", "notification", "outbox", "merchant"},
     "TenantDownstreamStatusIntegrationTest": {"orchestration", "order", "settlement", "notification", "payment"},
     "TenantNotificationManualReviewIntegrationTest": {"notification", "merchant"},
     "TenantNotificationRecipientBindingIntegrationTest": {"notification", "merchant"},
