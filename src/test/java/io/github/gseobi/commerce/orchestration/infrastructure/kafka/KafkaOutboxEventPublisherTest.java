@@ -30,6 +30,22 @@ class KafkaOutboxEventPublisherTest {
     }
 
     @Test
+    void preservesSubsecondTimeoutAndInterrupt() throws Exception {
+        var config = new OutboxProperties(false, Duration.ofSeconds(5), 100, 2,
+                Duration.ZERO, 1.0, Duration.ZERO, Duration.ofMillis(450));
+        CompletableFuture<SendResult<String, String>> pending = mock(CompletableFuture.class);
+        when(kafka.send(message.topic(), "42", message.payload())).thenReturn(pending);
+        when(pending.get(450L, java.util.concurrent.TimeUnit.MILLISECONDS)).thenThrow(new InterruptedException());
+        try {
+            var result = new KafkaOutboxEventPublisher(kafka, config).publish(message);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            assertThat(result.failureCode()).isEqualTo("InterruptedException");
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
     void nullBrokerResultIsFailure() {
         when(kafka.send(message.topic(), "42", message.payload())).thenReturn(CompletableFuture.completedFuture(null));
         assertThat(publisher.publish(message).failureCode()).isEqualTo("PublishResultNull");

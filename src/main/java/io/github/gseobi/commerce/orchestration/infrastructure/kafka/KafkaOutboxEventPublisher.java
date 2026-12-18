@@ -21,14 +21,21 @@ class KafkaOutboxEventPublisher implements OutboxEventPublisher {
 
     @Override
     public OutboxPublishResult publish(OutboxPublishMessage message) {
+        long timeoutMillis = outboxProperties.publishTimeout().toMillis();
+        if (timeoutMillis <= 0) {
+            throw new IllegalArgumentException("Kafka publish timeout must be at least 1 ms");
+        }
         try {
             SendResult<String, String> result = kafkaTemplate
                     .send(message.topic(), String.valueOf(message.orderId()), message.payload())
-                    .get(outboxProperties.publishTimeout().toSeconds(), TimeUnit.SECONDS);
+                    .get(timeoutMillis, TimeUnit.MILLISECONDS);
             if (result != null) {
                 return OutboxPublishResult.success();
             }
             return OutboxPublishResult.failure("PublishResultNull", "Kafka publish result was null.");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return OutboxPublishResult.failure("InterruptedException", "Kafka publish outcome unknown");
         } catch (Exception exception) {
             return OutboxPublishResult.failure(
                     exception.getClass().getSimpleName(),
