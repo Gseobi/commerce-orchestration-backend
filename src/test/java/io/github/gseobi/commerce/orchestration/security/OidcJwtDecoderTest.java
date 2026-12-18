@@ -38,6 +38,23 @@ class OidcJwtDecoderTest {
     }
 
     @Test
+    void rejectsOversizedTokensAndInvalidIdentifiersBeforeFetchingKeys() throws Exception {
+        for (String subject : java.util.List.of("x".repeat(121), " actor", "actor ", "a\nb")) {
+            String token = fixture.token(fixture.claims().subject(subject).build(), fixture.key, "at+jwt");
+            assertThatThrownBy(() -> decoder.decode(token)).isInstanceOf(JwtException.class);
+        }
+        var mixed = fixture.claims().audience(java.util.List.of("commerce-api", " ")).build();
+        String invalid = fixture.token(mixed, fixture.key, "at+jwt");
+        String oversized = fixture.token(fixture.claims().claim("padding", "x".repeat(8200)).build(),
+                fixture.key, "at+jwt");
+        assertThatThrownBy(() -> decoder.decode(invalid)).isInstanceOf(JwtException.class);
+        assertThatThrownBy(() -> decoder.decode(oversized)).isInstanceOf(JwtException.class);
+        assertThat(fixture.requests).hasValue(0);
+        String boundary = fixture.token(fixture.claims().subject("x".repeat(120)).build(), fixture.key, "at+jwt");
+        assertThat(decoder.decode(boundary).getSubject()).hasSize(120);
+    }
+
+    @Test
     void acceptsApiAccessTokenAndCachesPublicKeys() throws Exception {
         assertThat(decoder.decode(fixture.token()).getSubject()).isEqualTo("actor-1");
         decoder.decode(fixture.token());

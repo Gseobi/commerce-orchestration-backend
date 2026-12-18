@@ -10,6 +10,8 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 
 final class StrictClaimShapeJwtDecoder implements JwtDecoder {
+    private static final int MAX_TOKEN_CHARS = 8192;
+    private static final int MAX_ACTOR_CHARS = 120;
     private final JwtDecoder delegate;
 
     StrictClaimShapeJwtDecoder(JwtDecoder delegate) {
@@ -18,10 +20,13 @@ final class StrictClaimShapeJwtDecoder implements JwtDecoder {
 
     @Override
     public Jwt decode(String token) {
+        if (token == null || token.length() > MAX_TOKEN_CHARS) {
+            throw new BadJwtException("Invalid access token");
+        }
         try {
             // Check raw types before framework claim coercion; only the delegate establishes trust.
             Map<String, Object> claims = SignedJWT.parse(token).getPayload().toJSONObject();
-            if (claims == null || !validIdentity(claims.get("sub"))
+            if (claims == null || !validSubject(claims.get("sub"))
                     || !validIdentity(claims.get("iss")) || !(claims.get("exp") instanceof Number)
                     || (claims.containsKey("nbf") && !(claims.get("nbf") instanceof Number))
                     || !validAudience(claims.get("aud"))) {
@@ -33,14 +38,19 @@ final class StrictClaimShapeJwtDecoder implements JwtDecoder {
         }
     }
 
+    private boolean validSubject(Object subject) {
+        return subject instanceof String text && text.length() <= MAX_ACTOR_CHARS
+                && text.equals(text.strip()) && validIdentity(text);
+    }
+
     private boolean validAudience(Object audience) {
-        return audience instanceof String
+        return validIdentity(audience)
                 || (audience instanceof Collection<?> values && !values.isEmpty()
-                    && values.stream().allMatch(String.class::isInstance));
+                    && values.stream().allMatch(this::validIdentity));
     }
 
     private boolean validIdentity(Object value) {
-        return value instanceof String text && !text.isBlank()
+        return value instanceof String text && !text.isBlank() && text.chars().noneMatch(Character::isISOControl)
                 && StandardCharsets.UTF_8.newEncoder().canEncode(text);
     }
 }
