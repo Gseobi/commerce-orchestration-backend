@@ -26,7 +26,7 @@ class StockRestoreIntegrationTest {
             DockerImageName.parse("postgres:16-alpine")).withDatabaseName("stock_source");
 
     @ParameterizedTest
-    @ValueSource(strings = {"29", "30", "32", "33", "34", "35"})
+    @ValueSource(strings = {"29", "30", "32", "33", "34", "35", "36"})
     void restoresSeparateDatabaseAndPreservesDeliveryState(String version) throws Exception {
         boolean shipping = Integer.parseInt(version) >= 32;
         boolean cancelled = Integer.parseInt(version) >= 33;
@@ -74,11 +74,27 @@ class StockRestoreIntegrationTest {
             }
             assertThat(original.update(cancel)).isOne();
         }
-        if ("35".equals(version)) {
+        if (Integer.parseInt(version) >= 35) {
             assertThat(original.update("""
                     update catalog_skus set offer_version = offer_version + 1, unit_price = 19.25, sellable = false
                     where merchant_id = 1 and id = 1 and offer_version = 0
                     """)).isOne();
+        }
+        if ("36".equals(version)) {
+            original.update("""
+                    insert into tenant_recovery_policies(merchant_id, version, max_retries, created_by)
+                    values(1,1,2,'ops'), (1,2,0,'ops')
+                    """);
+            original.update("""
+                    insert into orders(id,customer_id,total_amount,currency,status,created_at,updated_at,ownership_mode,
+                        merchant_id,store_id,store_timezone,store_recovery_policy,recovery_policy_version)
+                    values(2,'versioned',20,'KRW','CREATED',now(),now(),'TENANT',1,1,'UTC','MANUAL_REVIEW',1)
+                    """);
+            original.update("""
+                    insert into tenant_recovery_decisions(merchant_id,order_id,policy_version,failure,
+                        retries_used,replay_safe,action,reason,actor_id)
+                    values(1,2,1,'PAYMENT_UNCERTAIN',0,false,'HOLD','PAYMENT_EVIDENCE_REQUIRED','ops')
+                    """);
         }
         String dump = "/tmp/stock-" + version + ".dump";
         run("pg_dump", "-U", DB.getUsername(), "-Fc", "-f", dump, sourceName);
@@ -112,16 +128,27 @@ class StockRestoreIntegrationTest {
             assertThatThrownBy(() -> restored.update("update tenant_parcels set shipment_id = shipment_id"))
                     .isInstanceOf(DataIntegrityViolationException.class);
         }
-        if ("35".equals(version)) {
+        if (Integer.parseInt(version) >= 35) {
             assertThat(restored.update("update catalog_skus set unit_price = 1 where id = 1 and offer_version = 0"))
                     .isZero();
             assertThatThrownBy(() -> restored.update("update catalog_skus set offer_version = -1 where id = 1"))
                     .isInstanceOf(DataIntegrityViolationException.class);
         }
+        if ("36".equals(version)) {
+            tables.addAll(List.of("tenant_recovery_policies", "tenant_recovery_decisions"));
+            assertThat(restored.queryForList("select coalesce(recovery_policy_version,0) from orders order by id",
+                    Long.class)).containsExactly(0L, 1L);
+            for (String mutation : List.of("update orders set recovery_policy_version = 2 where id = 2",
+                    "update tenant_recovery_policies set max_retries = 9", "delete from tenant_recovery_decisions")) {
+                assertThatThrownBy(() -> restored.update(mutation))
+                        .isInstanceOf(DataIntegrityViolationException.class);
+            }
+        }
         for (String table : tables) {
             String sql = "select row_to_json(t)::text from " + table + " t order by 1";
             var rows = original.queryForList(sql, String.class);
-            boolean twoRows = (table.equals("catalog_skus") && !version.equals("29"))
+            boolean twoRows = ("36".equals(version) && List.of("orders", "tenant_recovery_policies").contains(table))
+                    || (table.equals("catalog_skus") && !version.equals("29"))
                     || (table.equals("inventory_stock_movements") && shipping);
             assertThat(rows).as(table).hasSize(twoRows ? 2 : 1);
             assertThat(restored.queryForList(sql, String.class)).as(table).isEqualTo(rows);
