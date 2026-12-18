@@ -52,6 +52,34 @@ class ShipmentPreparationService implements ShipmentPreparation {
     }
 
     @Override
+    @Transactional
+    public RedispatchCheck checkRedispatch(long merchantId, String trustedActor, long orderId, long shipmentId) {
+        access.authorize(merchantId, trustedActor, MerchantPermission.WRITE);
+        var allocation = orders.lock(merchantId, orderId);
+        var parcel = jdbc.query("""
+                select p.id from tenant_shipments s join tenant_parcels p
+                    on p.merchant_id = s.merchant_id and p.order_id = s.order_id and p.shipment_id = s.id
+                where s.merchant_id = ? and s.order_id = ? and s.id = ? and s.store_id = ?
+                    and s.status = 'CANCELLED'
+                    and not exists (select 1 from tenant_shipments newer
+                        where newer.merchant_id = s.merchant_id and newer.order_id = s.order_id
+                            and (newer.id > s.id or newer.status <> 'CANCELLED'))
+                for share of s, p
+                """, (rs, row) -> rs.getLong(1), merchantId, orderId, shipmentId, allocation.storeId())
+                .stream().findFirst();
+        if (parcel.isEmpty()) {
+            return RedispatchCheck.BLOCKED;
+        }
+        var packed = new java.util.HashMap<Long, Integer>();
+        jdbc.query("""
+                select sku_id, quantity from tenant_parcel_lines
+                where merchant_id = ? and order_id = ? and parcel_id = ? order by sku_id for share
+                """, rs -> { packed.put(rs.getLong(1), rs.getInt(2)); }, merchantId, orderId, parcel.get());
+        return packed.equals(allocation.quantities())
+                ? RedispatchCheck.EXTERNAL_VERIFICATION_REQUIRED : RedispatchCheck.BLOCKED;
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public Optional<Status> status(long merchantId, String trustedActor, long shipmentId) {
         access.authorize(merchantId, trustedActor, MerchantPermission.READ);
