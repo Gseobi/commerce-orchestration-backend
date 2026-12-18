@@ -28,6 +28,27 @@ class OrderRecoveryService implements OrderRecovery {
     }
 
     @Override
+    public java.util.List<Entry> history(long merchantId, String trustedActor, long orderId, Long before, int limit) {
+        access.authorize(merchantId, trustedActor, MerchantPermission.READ);
+        if (orderId <= 0 || (before != null && before <= 0) || limit < 1 || limit > 100) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST);
+        }
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(select 1 from orders where merchant_id = ? and id = ? and ownership_mode = 'TENANT')
+                """, Boolean.class, merchantId, orderId))) {
+            throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
+        }
+        return jdbc.query("""
+                select id, coalesce(policy_version, 0), failure, retries_used, action, reason, decided_at
+                from tenant_recovery_decisions
+                where merchant_id = ? and order_id = ? and (cast(? as bigint) is null or id < ?)
+                order by id desc limit ?
+                """, (rs, row) -> new Entry(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getInt(4),
+                rs.getString(5), rs.getString(6), rs.getTimestamp(7).toInstant()),
+                merchantId, orderId, before, before, limit);
+    }
+
+    @Override
     public boolean publish(long merchantId, String trustedActor, long expectedVersion, int maxRetries) {
         var actor = access.authorize(merchantId, trustedActor, MerchantPermission.WRITE);
         if (expectedVersion < 0 || expectedVersion == Long.MAX_VALUE || maxRetries < 0) {

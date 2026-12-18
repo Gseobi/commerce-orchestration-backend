@@ -29,6 +29,8 @@ import io.github.gseobi.commerce.orchestration.order.api.CreateTenantLineOrderCo
 import io.github.gseobi.commerce.orchestration.order.api.CreateTenantOrderCommand;
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderCommands;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
+import io.github.gseobi.commerce.orchestration.order.api.OrderRecovery;
+import io.github.gseobi.commerce.orchestration.merchant.api.RecoveryDecision;
 import java.math.BigDecimal;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
@@ -217,6 +219,41 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.sellable").value(false))
                 .andExpect(jsonPath("$.data.currency").value("USD"))
                 .andExpect(jsonPath("$.data.unitPrice").value(12.25));
+    }
+
+    @Test
+    void decisionHistoryIsScopedPagedAndRedacted(@Autowired OrderRecovery recovery) throws Exception {
+        var shop = store("FIRST");
+        var other = store("SECOND");
+        long merchant = shop.merchantId();
+        member(shop, "actor-1", MembershipRole.VIEWER);
+        member(shop, "actor-2", MembershipRole.OPERATOR);
+        String actor = TrustedActorResolver.actorId(FIXTURE.issuer(), "actor-2");
+        String viewer = "Bearer " + FIXTURE.token();
+        long order = tenantOrder(shop);
+        String suffix = "/orders/" + order + "/recovery-decisions";
+        String url = "/api/merchants/" + merchant + suffix;
+        String foreign = "/api/merchants/" + other.merchantId() + suffix;
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(get(foreign).header("Authorization", viewer)).andExpect(status().isForbidden());
+        member(other, "actor-1", MembershipRole.VIEWER);
+        mvc.perform(get(foreign).header("Authorization", viewer)).andExpect(status().isNotFound());
+        mvc.perform(get(url).header("Authorization", viewer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+        recovery.assess(merchant, actor, order, RecoveryDecision.Failure.PAYMENT_UNCERTAIN, 0, false);
+        recovery.assess(merchant, actor, order, RecoveryDecision.Failure.WEBHOOK_UNCERTAIN, 1, false);
+        recovery.assess(merchant, actor, tenantOrder(shop), RecoveryDecision.Failure.UNKNOWN, 0, false);
+        mvc.perform(get(url).header("Authorization", viewer).param("limit", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].failure").value("WEBHOOK_UNCERTAIN"))
+                .andExpect(jsonPath("$.data[0].policyVersion").value(0))
+                .andExpect(jsonPath("$.data[0].actorId").doesNotExist());
+        long cursor = recovery.history(merchant, actor, order, null, 1).getFirst().id();
+        mvc.perform(get(url).header("Authorization", viewer).param("before", Long.toString(cursor)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].failure").value("PAYMENT_UNCERTAIN"));
+        mvc.perform(get(url).header("Authorization", viewer).param("limit", "101")).andExpect(status().isBadRequest());
+        mvc.perform(get(url).header("Authorization", viewer).param("before", "0")).andExpect(status().isBadRequest());
     }
 
     @Test
