@@ -31,12 +31,13 @@ class TenantStockShortageListener {
             properties = {"auto.offset.reset=earliest", "enable.auto.commit=false"})
     public void receive(String payload) throws JsonProcessingException {
         if (payload == null) {
-            return;
+            throw new IllegalArgumentException("Missing stock event");
         }
         TenantStockShortageEvent event = reader.readValue(payload);
-        if (event != null) {
-            notifications.accept(new Crossing(event.merchantId(), event.storeId(), event.orderId(), event.skuId(),
-                    event.movementId(), event.threshold(), event.availableBefore(), event.availableAfter()));
+        if (event == null) {
+            throw new IllegalArgumentException("Missing stock event");
         }
+        notifications.accept(new Crossing(event.merchantId(), event.storeId(), event.orderId(), event.skuId(),
+                    event.movementId(), event.threshold(), event.availableBefore(), event.availableAfter()));
     }
 }
