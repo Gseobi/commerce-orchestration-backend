@@ -39,7 +39,15 @@ class TenantStockDeliveryIntegrationTest extends TestcontainersIntegrationSuppor
     @Autowired private JdbcTemplate jdbc;
 
     @Test
-    void deliversThroughKafkaAndDeduplicatesReplayAgainstImmutableHistory() throws Exception {
+    void deliversThroughKafkaAndDeduplicatesReplayAgainstImmutableHistory(
+            @Autowired org.springframework.kafka.core.KafkaTemplate<String, String> kafka) throws Exception {
+        var metadata = kafka.send(io.github.gseobi.commerce.orchestration.outbox.api.TenantStockShortageEvent.TOPIC,
+                "1", "{invalid").get(15, java.util.concurrent.TimeUnit.SECONDS).getRecordMetadata();
+        Awaitility.await().atMost(Duration.ofSeconds(45)).untilAsserted(() ->
+                assertThat(jdbc.queryForObject("""
+                        select count(*) from tenant_consumer_failures
+                        where topic = ? and partition_id = ? and record_offset = ?
+                        """, Long.class, metadata.topic(), metadata.partition(), metadata.offset())).isOne());
         long merchant = merchants.registerMerchant(new MerchantRegistrationCommand("STOCK", "Shop", "UTC")).id();
         long store = merchants.registerStore(new StoreRegistrationCommand(merchant, "STORE", "Store")).id();
         long product = catalog.registerProduct(merchant, "Shirt");
