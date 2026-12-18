@@ -220,6 +220,41 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
     }
 
     @Test
+    void publishesOnlyCurrentRecoveryPolicyForAuthorizedMerchant() throws Exception {
+        var first = store("FIRST");
+        var second = store("SECOND");
+        member(first, "actor-1", MembershipRole.OPERATOR);
+        member(first, "actor-2", MembershipRole.VIEWER);
+        String operator = "Bearer " + FIXTURE.token();
+        String viewer = "Bearer " + FIXTURE.token(FIXTURE.claims().subject("actor-2").build(), FIXTURE.key, "at+jwt");
+        String url = "/api/merchants/" + first.merchantId() + "/recovery-policy";
+        String other = "/api/merchants/" + second.merchantId() + "/recovery-policy";
+        String body = """
+                {"version":0,"maxSettlementRetries":2}
+                """;
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(get(url).header("Authorization", viewer)).andExpect(status().isNoContent());
+        mvc.perform(put(other).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mvc.perform(put(url).header("Authorization", viewer).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        for (String invalid : java.util.List.of("{}", body.replace(":2", ":-1"), body.replace(":2", ":1.1"),
+                body.replace(":2", ":2147483648"), body.replace(":0", ":0,\"version\":0"), body + "{}")) {
+            mvc.perform(put(url).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON).content(invalid))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(put(url).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isNoContent());
+        mvc.perform(put(url).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("RECOVERY_POLICY_CONFLICT"));
+        mvc.perform(get(url).header("Authorization", viewer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(1))
+                .andExpect(jsonPath("$.data.maxSettlementRetries").value(2));
+        member(second, "actor-1", MembershipRole.VIEWER);
+        mvc.perform(get(other).header("Authorization", operator)).andExpect(status().isNoContent());
+    }
+
+    @Test
     void offerWriteRequiresCurrentVersionAndOperator(@Autowired TenantCatalogApplication catalog) throws Exception {
         var shop = store("FIRST");
         long merchant = shop.merchantId();
