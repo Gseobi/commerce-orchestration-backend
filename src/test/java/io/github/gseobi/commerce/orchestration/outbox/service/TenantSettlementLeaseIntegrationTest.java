@@ -117,6 +117,36 @@ class TenantSettlementLeaseIntegrationTest extends TestcontainersIntegrationSupp
     }
 
     @Test
+    void settlementFailureUsesFrozenLimitAndAuditsOnlyCurrentWorker() {
+        long merchant = merchants.registerMerchant(new MerchantRegistrationCommand("LEASE", "Lease", "UTC")).id();
+        long storeId = merchants.registerStore(new StoreRegistrationCommand(merchant, "STORE", "Store")).id();
+        String policy = "insert into tenant_recovery_policies(merchant_id,version,max_retries,created_by) values(?,?,?,'ops')";
+        jdbc.update(policy, merchant, 1, 1);
+        prepareRequest(merchant, storeId);
+        jdbc.update(policy, merchant, 2, 0);
+        var failure = OutboxPublishResult.failure("Timeout", "simulated");
+        var first = store.claim().orElseThrow();
+        assertThat(store.finish(first, failure, false, 0)).isTrue();
+        var retry = store.claim().orElseThrow();
+        assertThat(store.finish(first, failure, false, 0)).isFalse();
+        assertThat(store.finish(retry, failure, false, 0)).isTrue();
+        assertThat(store.claim()).isEmpty();
+
+        prepareRequest(merchant, storeId);
+        assertThat(store.finish(store.claim().orElseThrow(), failure, false, 0)).isTrue();
+        assertThat(store.claim()).isEmpty();
+        jdbc.update(policy, merchant, 3, 5);
+        prepareRequest(merchant, storeId);
+        assertThat(store.finish(store.claim().orElseThrow(), failure, true, 0)).isTrue();
+        assertThat(jdbc.queryForList("""
+                select reason from tenant_recovery_decisions where actor_id = 'system:settlement-relay' order by id
+                """, String.class)).containsExactly("RETRY_ALLOWED", "LIMIT_REACHED", "RETRIES_DISABLED",
+                        "GLOBAL_LIMIT_REACHED");
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events where status = 'DEAD_LETTER'",
+                Long.class)).isEqualTo(3L);
+    }
+
+    @Test
     void brokerFailureDefersClaimAndEventuallyDeadLetters() {
         prepareRequest();
         var first = store.claim().orElseThrow();
