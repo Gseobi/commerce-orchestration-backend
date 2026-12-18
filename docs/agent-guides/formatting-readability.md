@@ -2,7 +2,7 @@
 
 ## Repository Readability / 가독성
 
-이 레포지토리는 포트폴리오 프로젝트이므로 code와 docs가 리뷰 가능한 상태여야 합니다.
+코드와 문서는 구현 범위와 운영 영향을 함께 검토할 수 있도록 작성합니다.
 
 - Java, Gradle, YAML, SQL, Markdown 파일을 minified 또는 single-line 상태로 두지 않습니다.
 - UTF-8을 사용합니다.
