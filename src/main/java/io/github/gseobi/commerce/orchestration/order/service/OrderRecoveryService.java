@@ -19,6 +19,15 @@ class OrderRecoveryService implements OrderRecovery {
     private final MerchantAccessApplication access;
 
     @Override
+    public java.util.Optional<Policy> current(long merchantId, String trustedActor) {
+        access.authorize(merchantId, trustedActor, MerchantPermission.READ);
+        return jdbc.query("""
+                select version, max_retries from tenant_recovery_policies
+                where merchant_id = ? order by version desc limit 1
+                """, (rs, row) -> new Policy(rs.getLong(1), rs.getInt(2)), merchantId).stream().findFirst();
+    }
+
+    @Override
     public boolean publish(long merchantId, String trustedActor, long expectedVersion, int maxRetries) {
         var actor = access.authorize(merchantId, trustedActor, MerchantPermission.WRITE);
         if (expectedVersion < 0 || expectedVersion == Long.MAX_VALUE || maxRetries < 0) {

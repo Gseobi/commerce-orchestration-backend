@@ -12,6 +12,7 @@ public enum ErrorCode {
             "다른 주문 정보로 사용된 생성 요청 ID입니다."),
     STOCK_BALANCE_NOT_FOUND(HttpStatus.NOT_FOUND, "STOCK_BALANCE_NOT_FOUND", "등록된 재고가 없습니다."),
     STOCK_THRESHOLD_NOT_FOUND(HttpStatus.NOT_FOUND, "STOCK_THRESHOLD_NOT_FOUND", "재고 임계치 설정 대상을 찾을 수 없습니다."),
+    RECOVERY_POLICY_CONFLICT(HttpStatus.CONFLICT, "RECOVERY_POLICY_CONFLICT", "복구 정책을 다시 조회해 주세요."),
     SKU_OFFER_CONFLICT(HttpStatus.CONFLICT, "SKU_OFFER_CONFLICT", "판매 조건을 다시 조회해 주세요."),
     INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "INSUFFICIENT_STOCK", "가용 재고가 부족합니다."),
     INVALID_STOCK_RESERVATION(HttpStatus.CONFLICT, "INVALID_STOCK_RESERVATION", "재고 예약을 처리할 수 없습니다."),
