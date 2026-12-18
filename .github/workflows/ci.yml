@@ -50,13 +50,19 @@ jobs:
         if: steps.scope.outputs.mode != 'docs'
         run: python3 -m unittest discover -s scripts -p test_ci_scope.py
 
-      - name: Set up JDK 21
+      - name: Set up patched Temurin 21
         if: steps.scope.outputs.mode != 'docs'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: '21.0.13+9'
           cache: gradle
+
+      - name: Verify Temurin security build
+        if: steps.scope.outputs.mode != 'docs'
+        run: |
+          java -version
+          grep -F 'JAVA_RUNTIME_VERSION="21.0.13+9"' "$JAVA_HOME/release"
 
       - name: Compile and run unit tests
         if: steps.scope.outputs.mode != 'docs'
