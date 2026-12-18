@@ -58,6 +58,29 @@ class OutboxRetryDeadLetterIntegrationTest extends TestcontainersIntegrationSupp
     }
 
     @Test
+    void batchSendsOutsideTransactionsAndQuarantinesUnknownOutcomes(
+            @Autowired org.springframework.jdbc.core.JdbcTemplate db,
+            @Autowired KafkaTemplate<String, String> kafka) {
+        var order = orderFacade.createOrder(new CreateOrderRequest("batch", BigDecimal.TEN, "KRW", "batch"));
+        outboxApplication.appendOrderEvent(order.orderId(), OrderEventType.NOTIFICATION_REQUESTED);
+        var inTransaction = new java.util.concurrent.atomic.AtomicReference<Boolean>();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            inTransaction.set(org.springframework.transaction.support.TransactionSynchronizationManager
+                    .isActualTransactionActive());
+            return CompletableFuture.failedFuture(new IllegalStateException("forced integration publish failure"));
+        }).when(kafka).send(anyString(), anyString(), anyString());
+        assertThat(outboxPublisherService.publishReadyEvents(10)).isZero();
+        assertThat(inTransaction.get()).isFalse();
+        db.update("""
+                update outbox_events set status = 'PROCESSING',
+                    last_attempt_at = current_timestamp - interval '2 minutes' where order_id = ?
+                """, order.orderId());
+        assertThat(outboxPublisherService.publishReadyEvents(10)).isZero();
+        assertThat(db.queryForObject("select failure_code from outbox_events where order_id = ?",
+                String.class, order.orderId())).isEqualTo("PUBLISH_OUTCOME_UNKNOWN");
+    }
+
+    @Test
     void outboxFailure_transitionsFromRetryWaitToDeadLetter() {
         OrderResponse order = orderFacade.createOrder(new CreateOrderRequest(
                 "customer-retry",

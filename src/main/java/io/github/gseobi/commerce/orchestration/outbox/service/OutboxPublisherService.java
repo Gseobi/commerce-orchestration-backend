@@ -32,23 +32,27 @@ public class OutboxPublisherService {
     private final OutboxProperties outboxProperties;
     private final CommerceRecoveryMetrics commerceRecoveryMetrics;
 
-    @Transactional
+    private final org.springframework.transaction.support.TransactionOperations transactions;
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NEVER)
     public int publishReadyEvents(int batchSize) {
         LocalDateTime now = LocalDateTime.now();
         log.info("event=outbox_publish_batch_started batchSize={}", batchSize);
-        List<OutboxEvent> readyEvents = outboxEventRepository.findPublishableEvents(
-                PUBLISHABLE_STATUSES,
-                now,
-                PageRequest.of(0, batchSize)
-        );
+        List<OutboxEvent> readyEvents = transactions.execute(tx -> {
+            outboxEventRepository.quarantineExpired(batchSize, now.minusSeconds(90));
+            return outboxEventRepository.findPublishableEvents(PUBLISHABLE_STATUSES, now, PageRequest.of(0, batchSize));
+        });
         int publishedCount = 0;
         for (OutboxEvent candidateEvent : readyEvents) {
-            int claimed = outboxEventRepository.claimPublishableEvent(
-                    candidateEvent.getId(),
-                    PUBLISHABLE_STATUSES,
-                    now
-            );
-            if (claimed == 0) {
+            if (Thread.currentThread().isInterrupted()) {
+                break;
+            }
+            OutboxEvent snapshot = transactions.execute(tx -> {
+                int claimed = outboxEventRepository.claimPublishableEvent(candidateEvent.getId(),
+                        PUBLISHABLE_STATUSES, LocalDateTime.now());
+                return claimed == 0 ? null : outboxEventRepository.findById(candidateEvent.getId()).orElseThrow();
+            });
+            if (snapshot == null) {
                 commerceRecoveryMetrics.incrementOutboxPublishSkipped("claim_failed");
                 log.info("event=outbox_publish_claim_skipped eventId={} orderId={} eventType={} topic={} currentStatus={} reason={}",
                         candidateEvent.getId(),
@@ -60,10 +64,17 @@ public class OutboxPublisherService {
                 continue;
             }
 
-            OutboxEvent claimedEvent = outboxEventRepository.findById(candidateEvent.getId())
-                    .orElseThrow(() -> new BusinessException(ErrorCode.OUTBOX_EVENT_NOT_FOUND));
-            publishEvent(claimedEvent);
-            if (claimedEvent.getStatus() == OutboxStatus.PUBLISHED) {
+            var result = send(snapshot);
+            boolean completed = Boolean.TRUE.equals(transactions.execute(tx -> {
+                var current = outboxEventRepository.findById(snapshot.getId()).orElseThrow();
+                if (current.getStatus() != OutboxStatus.PROCESSING
+                        || !java.util.Objects.equals(current.getVersion(), snapshot.getVersion())) {
+                    return false;
+                }
+                applyResult(current, result);
+                return current.getStatus() == OutboxStatus.PUBLISHED;
+            }));
+            if (completed) {
                 publishedCount++;
             }
         }
@@ -99,11 +110,11 @@ public class OutboxPublisherService {
 
         outboxEvent = outboxEventRepository.findById(outboxEventId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.OUTBOX_EVENT_NOT_FOUND));
-        publishEvent(outboxEvent);
+        applyResult(outboxEvent, send(outboxEvent));
         return outboxEvent;
     }
 
-    private void publishEvent(OutboxEvent outboxEvent) {
+    private OutboxPublishResult send(OutboxEvent outboxEvent) {
         OutboxStatus previousStatus = outboxEvent.getStatus();
         commerceRecoveryMetrics.incrementOutboxPublishAttempt(outboxEvent.getEventType(), outboxEvent.getTopic());
         OutboxPublishResult result;
@@ -125,6 +136,11 @@ public class OutboxPublisherService {
                     failureCode);
             throw exception;
         }
+        return result;
+    }
+
+    private void applyResult(OutboxEvent outboxEvent, OutboxPublishResult result) {
+        OutboxStatus previousStatus = outboxEvent.getStatus();
         if (result.isSuccess()) {
             outboxEvent.markPublished();
             commerceRecoveryMetrics.incrementOutboxPublishSuccess(outboxEvent.getEventType(), outboxEvent.getTopic());

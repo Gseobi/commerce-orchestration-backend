@@ -27,6 +27,20 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long> 
             Pageable pageable
     );
 
+    @Modifying
+    @Query(value = """
+            with expired as (
+                select id from outbox_events where ownership_mode = 'LEGACY' and status = 'PROCESSING'
+                  and last_attempt_at <= :cutoff
+                order by last_attempt_at, id limit :batch for update skip locked
+            )
+            update outbox_events e set status = 'DEAD_LETTER', failure_code = 'PUBLISH_OUTCOME_UNKNOWN',
+                failure_reason = 'Verify broker receipt before replay', next_attempt_at = null,
+                dead_lettered_at = statement_timestamp(), updated_at = statement_timestamp(), version = e.version + 1
+            from expired where e.id = expired.id
+            """, nativeQuery = true)
+    int quarantineExpired(@Param("batch") int batch, @Param("cutoff") LocalDateTime cutoff);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             update OutboxEvent event
