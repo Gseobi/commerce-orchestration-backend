@@ -12,6 +12,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 public class CommerceOrchestrationBackendApplication {
 
     public static void main(String[] args) {
+        io.github.gseobi.commerce.orchestration.config.RuntimeBaseline.verify(Runtime.version());
         SpringApplication.run(CommerceOrchestrationBackendApplication.class, args);
     }
 
