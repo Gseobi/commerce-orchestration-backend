@@ -458,11 +458,11 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
 
             assertThat(isolated.queryForList("""
                     select (to_jsonb(o) - 'store_id' - 'store_timezone' - 'store_recovery_policy'
-                        - 'creation_request_id')::text
+                        - 'creation_request_id' - 'recovery_policy_version')::text
                     from orders o order by id
                     """, String.class)).isEqualTo(before);
             assertThat(isolated.queryForObject("""
-                    select count(*) from orders where creation_request_id is not null
+                    select count(*) from orders where creation_request_id is not null or recovery_policy_version is not null
                     """, Long.class)).isZero();
             assertThat(isolated.queryForObject("select store_id from orders where id = ?", Long.class, historical))
                     .isNull();
