@@ -1,19 +1,15 @@
 package io.github.gseobi.commerce.orchestration.security;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.ObjectReader;
 import io.github.gseobi.commerce.orchestration.common.api.ApiResponse;
 import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
 import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
 import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockShortages;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantPermission;
 import jakarta.servlet.http.HttpServletRequest;
-import java.io.IOException;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -28,19 +24,16 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 class MerchantStockThresholdController {
 
     static final String PATH = "/api/merchants/{merchantId}/stores/{storeId}/skus/{skuId}/shortage-threshold";
-    private static final int MAX_BODY_BYTES = 1024;
 
     private final MerchantRequestAccessAdapter access;
     private final TenantStockShortages shortages;
-    private final ObjectReader requestReader;
+    private final ObjectMapper mapper;
 
     MerchantStockThresholdController(MerchantRequestAccessAdapter access,
             TenantStockShortages shortages, ObjectMapper objectMapper) {
         this.access = access;
         this.shortages = shortages;
-        this.requestReader = objectMapper.readerFor(JsonNode.class)
-                .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY,
-                        DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+        this.mapper = objectMapper;
     }
 
     @GetMapping(PATH)
@@ -81,22 +74,13 @@ class MerchantStockThresholdController {
 
     private long readThreshold(HttpServletRequest request) {
         try {
-            String contentType = request.getContentType();
-            if (contentType == null
-                    || !MediaType.APPLICATION_JSON.equalsTypeAndSubtype(MediaType.parseMediaType(contentType))) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST);
-            }
-            byte[] body = request.getInputStream().readNBytes(MAX_BODY_BYTES + 1);
-            if (body.length > MAX_BODY_BYTES) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST);
-            }
-            JsonNode input = requestReader.readValue(body);
-            if (input == null || !input.isObject() || input.size() != 1 || !input.path("threshold").isIntegralNumber()
+            JsonNode input = MerchantJsonBody.read(request, mapper);
+            if (input.size() != 1 || !input.path("threshold").isIntegralNumber()
                     || !input.path("threshold").canConvertToLong() || input.path("threshold").longValue() < 0) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST);
             }
             return input.path("threshold").longValue();
-        } catch (IOException | IllegalArgumentException exception) {
+        } catch (IllegalArgumentException exception) {
             throw new BusinessException(ErrorCode.BAD_REQUEST);
         }
     }
