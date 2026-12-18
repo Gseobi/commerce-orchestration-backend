@@ -268,6 +268,11 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
         long id = shipping.prepare(merchant, "operator", payment.order(), key).shipmentId();
         assertThat(shipping.status(merchant, "viewer", id)).contains(ShipmentPreparation.Status.PREPARED);
         assertThat(shipping.status(foreign, "operator", id)).isEmpty();
+        assertThat(shipping.checkRedispatch(merchant, "operator", payment.order(), id))
+                .isEqualTo(ShipmentPreparation.RedispatchCheck.BLOCKED);
+        assertError(() -> shipping.checkRedispatch(merchant, "viewer", payment.order(), id), ErrorCode.FORBIDDEN);
+        assertError(() -> shipping.checkRedispatch(foreign, "operator", payment.order(), id),
+                ErrorCode.INVALID_ORDER_STATE);
         assertThat(shipping.cancel(foreign, "operator", id, cancellation)).isFalse();
         assertError(() -> shipping.cancel(merchant, "viewer", id, cancellation), ErrorCode.FORBIDDEN);
         transactions.executeWithoutResult(tx -> {
@@ -279,6 +284,11 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
         assertThat(shipping.cancel(merchant, "operator", id, cancellation)).isTrue();
         assertThat(shipping.cancel(merchant, "operator", id, UUID.randomUUID())).isFalse();
         assertThat(shipping.status(merchant, "viewer", id)).contains(ShipmentPreparation.Status.CANCELLED);
+        assertThat(shipping.checkRedispatch(merchant, "operator", payment.order(), id + 1))
+                .isEqualTo(ShipmentPreparation.RedispatchCheck.BLOCKED);
+        assertThat(shipping.checkRedispatch(merchant, "operator", payment.order(), id))
+                .isEqualTo(ShipmentPreparation.RedispatchCheck.EXTERNAL_VERIFICATION_REQUIRED);
+        assertThat(jdbc.queryForObject("select count(*) from tenant_shipments", Long.class)).isOne();
         assertError(() -> shipping.prepare(merchant, "operator", payment.order(), key), ErrorCode.INVALID_ORDER_STATE);
         assertError(() -> shipping.prepare(merchant, "operator", payment.order(), UUID.randomUUID()),
                 ErrorCode.INVALID_ORDER_STATE);

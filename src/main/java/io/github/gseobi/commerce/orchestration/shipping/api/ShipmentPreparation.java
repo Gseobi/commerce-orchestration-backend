@@ -9,6 +9,11 @@ public interface ShipmentPreparation {
     /** Internal only. The identity must come from the trusted authentication boundary. */
     Prepared prepare(long merchantId, String trustedActor, long orderId, UUID requestId);
 
+    enum RedispatchCheck { BLOCKED, EXTERNAL_VERIFICATION_REQUIRED }
+
+    /** Local checks only. Neither outcome authorizes dispatch. */
+    RedispatchCheck checkRedispatch(long merchantId, String trustedActor, long orderId, long shipmentId);
+
     enum Status { PREPARED, CANCELLED }
 
     Optional<Status> status(long merchantId, String trustedActor, long shipmentId);
