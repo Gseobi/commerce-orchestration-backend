@@ -3,6 +3,7 @@
                 "common",
                 "common::error",
                 "common::metrics",
+                "merchant::api",
                 "config"
         }
 )
