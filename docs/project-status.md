@@ -1,6 +1,6 @@
 # Project Status / 현재 구현 기준선
 
-- 구현 기준: V32 상품 옵션·가용량·웹훅 REVIEW 확인·전량 출고 준비. 공개 HTTP 범위는 OpenAPI를 따릅니다.
+- 구현 기준: V36 판매 조건 버전·주문별 복구 판단 감사·재출고 사전 점검. 공개 HTTP 범위는 OpenAPI를 따릅니다.
 - 제품화 단계: `P0 In Progress`. 실서비스 출시 완료가 아닙니다.
 
 ## Implemented / 구현된 범위
@@ -15,7 +15,7 @@
 | 가맹점 정산 요청 | 승인·감사·outbox 원자 저장, Kafka 발행, `REQUESTED` 멱등 기록, relay lease 회수, DLQ 조회·재등록 HTTP, 운영자 권한 확인 및 성공 감사, V13 알림 intent | 지급·대사 |
 | 가맹점 알림·credential | V14 전용 worker, V15 수신처 참조, V16 provider credential 참조, V17 발송 대상 고정·활성 재확인 | 정산 발송 채널·수신처 주소 해석, 비밀 저장소 연동 |
 | 운영 | Micrometer counter, structured log, audit, SQL/runbook, Testcontainers | dashboard/alert rule, legacy outbox 및 알림의 stale PROCESSING 자동 회수 |
-| 배송 | 결제 확정 주문의 전량 출고 준비와 단일 포장 | 배송지 저장·송장·운송사 추적 |
+| 배송 | 결제 확정 주문의 전량 출고 준비·취소와 재출고 사전 점검 | 배송지 저장·송장·운송사 추적 |
 | 상품·재고 | OIDC 판매 조건 조회·버전 조건부 수정, 내부 상품/SKU·옵션 조합·주문 라인 가격 snapshot, V26 예약·확정·해제·이동 이력, OIDC 임계치·이력·발행 복구, Kafka 수신과 웹훅 | 상품 등록/라인 주문/재고 보정 HTTP, 운영 수신처 검증, 비용/SLO 검증 |
 
 `Verified`는 해당 테스트 시나리오가 통과했다는 의미입니다. 실제 provider 운영,
@@ -62,7 +62,7 @@ capability 근거는 [Verification Matrix](verification-matrix.md)에서 확인�
 
 ## Next Unit / 다음 개발 단위
 
-V32 이후에는 [진척도와 다음 작업 순서](productization/saas-progress.md)에 따라 판매 조건 관리, 복구 정책 버전 관리, 복원 리허설을 병행합니다.
+V36 이후에는 [진척도와 다음 작업 순서](productization/saas-progress.md)에 따라 재출고 검증, 정산 발행기 정책 연계, 복원 리허설을 병행합니다.
 아래 HB 기록은 기존 보강 흐름의 설명이며 상품·재고 구현 범위는 위 표를 따릅니다.
 
 읽기 전용 merchant-scoped store HTTP slice와 membership adapter를 구현했습니다.

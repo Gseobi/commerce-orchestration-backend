@@ -2,7 +2,9 @@
 
 소규모 사업자의 주문·재고·결제·정산·알림을 연결하는 Spring Boot 기반 이커머스 백엔드입니다.
 
-[출고 준비](docs/productization/tenant-shipping-tracking-contract.md)는 재고 차감이 확정된 결제 완료 주문을 소포 하나로 묶습니다. 내부 API로 상태를 조회하고 택배사 접수 전 준비를 취소할 수 있습니다.
+[주문별 복구 정책](docs/productization/recovery-and-redispatch.md)은 주문 생성 당시의 정책 버전을 고정하고 판단 사유와 처리자를 기록합니다. 정책이 없던 주문의 수동 판단은 기존 수동 검토 기준을 유지합니다.
+
+[출고 준비](docs/productization/tenant-shipping-tracking-contract.md)는 재고 차감이 확정된 결제 완료 주문을 소포 하나로 묶습니다. 내부 API로 상태를 조회하고 택배사 접수 전 준비를 취소할 수 있습니다. 재출고 사전 점검은 미환불·미접수 증거 확인 전까지 신규 출고를 생성하지 않습니다.
 
 ## 프로젝트의 출발과 제품화 방향
 
