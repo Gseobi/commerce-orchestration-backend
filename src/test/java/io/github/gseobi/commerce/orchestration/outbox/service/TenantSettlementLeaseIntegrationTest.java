@@ -117,6 +117,42 @@ class TenantSettlementLeaseIntegrationTest extends TestcontainersIntegrationSupp
     }
 
     @Test
+    void auditFailureRollsBackSettlementCompletionAndAllowsLeaseRecovery() {
+        long merchant = merchants.registerMerchant(new MerchantRegistrationCommand("ROLLBACK", "Rollback", "UTC")).id();
+        long storeId = merchants.registerStore(new StoreRegistrationCommand(merchant, "STORE", "Store")).id();
+        jdbc.update("""
+                insert into tenant_recovery_policies(merchant_id, version, max_retries, created_by)
+                values (?, 1, 0, 'ops')
+                """, merchant);
+        prepareRequest(merchant, storeId);
+        var first = store.claim().orElseThrow();
+        var failure = OutboxPublishResult.failure("Timeout", "simulated");
+        jdbc.execute("""
+                alter table tenant_recovery_decisions add constraint test_reject_relay_audit
+                check (actor_id <> 'system:settlement-relay')
+                """);
+        try {
+            assertThatThrownBy(() -> store.finish(first, failure, false, 0))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            assertThat(jdbc.queryForMap("select status, retry_count from outbox_events where id = ?", first.id()))
+                    .containsEntry("status", "PROCESSING").containsEntry("retry_count", 0);
+            assertThat(jdbc.queryForObject("select count(*) from tenant_recovery_decisions", Long.class)).isZero();
+        } finally {
+            jdbc.execute("alter table tenant_recovery_decisions drop constraint test_reject_relay_audit");
+        }
+        jdbc.update("update outbox_events set lease_until = current_timestamp where id = ?", first.id());
+        var reclaimed = store.claim().orElseThrow();
+        assertThat(reclaimed.id()).isEqualTo(first.id());
+        assertThat(reclaimed.version()).isGreaterThan(first.version());
+        assertThat(store.finish(first, failure, false, 0)).isFalse();
+        assertThat(store.finish(reclaimed, failure, false, 0)).isTrue();
+        assertThat(jdbc.queryForObject("select status from outbox_events where id = ?", String.class, first.id()))
+                .isEqualTo("DEAD_LETTER");
+        assertThat(jdbc.queryForList("select reason from tenant_recovery_decisions", String.class))
+                .containsExactly("RETRIES_DISABLED");
+    }
+
+    @Test
     void settlementFailureUsesFrozenLimitAndAuditsOnlyCurrentWorker() {
         long merchant = merchants.registerMerchant(new MerchantRegistrationCommand("LEASE", "Lease", "UTC")).id();
         long storeId = merchants.registerStore(new StoreRegistrationCommand(merchant, "STORE", "Store")).id();
