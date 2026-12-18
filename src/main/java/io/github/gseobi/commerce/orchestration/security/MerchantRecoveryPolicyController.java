@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @RestController
@@ -30,6 +31,16 @@ class MerchantRecoveryPolicyController {
     private final OrderRecovery recovery;
 
     private final ObjectMapper mapper;
+
+    static final String HISTORY = "/api/merchants/{merchantId}/orders/{orderId}/recovery-decisions";
+
+    @GetMapping(HISTORY)
+    ResponseEntity<ApiResponse<java.util.List<OrderRecovery.Entry>>> history(
+            @PathVariable long merchantId, @PathVariable long orderId,
+            @RequestParam(required = false) Long before, @RequestParam(defaultValue = "20") int limit) {
+        var entries = recovery.history(merchantId, access.trustedActorId(), orderId, before, limit);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.success(entries));
+    }
 
     @GetMapping(PATH)
     ResponseEntity<ApiResponse<OrderRecovery.Policy>> get(@PathVariable long merchantId) {

@@ -42,6 +42,53 @@ tags:
   - name: Merchant Membership
     description: OIDC-only invitation acceptance by its verified recipient.
 paths:
+  /api/merchants/{merchantId}/orders/{orderId}/recovery-decisions:
+    get:
+      operationId: listOrderRecoveryDecisions
+      summary: Read order recovery decisions with OIDC READ
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/OrderId'
+        - name: before
+          in: query
+          description: Exclusive decision ID from the previous page
+          schema: {type: integer, format: int64, minimum: 1}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+      responses:
+        '200':
+          description: Descending ID order. An empty array indicates no matching history.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, policyVersion, failure, retriesUsed, action, reason, decidedAt]
+                          properties:
+                            id: {type: integer, format: int64}
+                            policyVersion: {type: integer, format: int64, description: Zero for unversioned orders}
+                            failure: {type: string}
+                            retriesUsed: {type: integer}
+                            action: {type: string}
+                            reason: {type: string}
+                            decidedAt: {type: string, format: date-time}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/merchants/{merchantId}/recovery-policy:
     parameters:
       - $ref: '#/components/parameters/MerchantId'

@@ -8,6 +8,11 @@ public interface OrderRecovery {
 
     java.util.Optional<Policy> current(long merchantId, String trustedActor);
 
+    record Entry(long id, long policyVersion, String failure, int retriesUsed, String action,
+                 String reason, java.time.Instant decidedAt) {}
+
+    java.util.List<Entry> history(long merchantId, String trustedActor, long orderId, Long before, int limit);
+
     boolean publish(long merchantId, String trustedActor, long expectedVersion, int maxRetries);
 
     RecoveryDecision assess(long merchantId, String trustedActor, long orderId,
