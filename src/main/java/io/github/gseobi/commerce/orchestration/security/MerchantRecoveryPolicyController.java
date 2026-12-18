@@ -1,11 +1,8 @@
 package io.github.gseobi.commerce.orchestration.security;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
-import java.io.IOException;
-import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PutMapping;
 import io.github.gseobi.commerce.orchestration.order.api.OrderRecovery;
 import io.github.gseobi.commerce.orchestration.common.api.ApiResponse;
@@ -63,20 +60,8 @@ class MerchantRecoveryPolicyController {
 
     private OrderRecovery.Policy read(HttpServletRequest request) {
         try {
-            String type = request.getContentType();
-            if (type == null
-                    || !MediaType.APPLICATION_JSON.equalsTypeAndSubtype(MediaType.parseMediaType(type))) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST);
-            }
-            byte[] body = request.getInputStream().readNBytes(1025);
-            if (body.length > 1024) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST);
-            }
-            JsonNode input = mapper.readerFor(JsonNode.class)
-                    .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY,
-                            DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                    .readValue(body);
-            if (input == null || !input.isObject() || input.size() != 2
+            JsonNode input = MerchantJsonBody.read(request, mapper);
+            if (input.size() != 2
                     || !input.path("version").isIntegralNumber() || !input.path("version").canConvertToLong()
                     || input.path("version").longValue() < 0 || input.path("version").longValue() == Long.MAX_VALUE
                     || !input.path("maxSettlementRetries").isIntegralNumber()
@@ -85,7 +70,7 @@ class MerchantRecoveryPolicyController {
                 throw new BusinessException(ErrorCode.BAD_REQUEST);
             }
             return new OrderRecovery.Policy(input.get("version").longValue(), input.get("maxSettlementRetries").intValue());
-        } catch (IOException | IllegalArgumentException ex) {
+        } catch (IllegalArgumentException ex) {
             throw new BusinessException(ErrorCode.BAD_REQUEST);
         }
     }
