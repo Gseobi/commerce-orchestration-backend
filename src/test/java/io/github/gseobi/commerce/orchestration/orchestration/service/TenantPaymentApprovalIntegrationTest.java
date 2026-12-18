@@ -216,6 +216,39 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
     }
 
     @Test
+    void addressSnapshotsRequireThePreparedOwnerAndCannotBeOverwritten(
+            @Autowired ShipmentPreparation shipping, @Autowired MerchantMembershipRepository memberships) {
+        var payment = preparedLine().payment();
+        long merchant = payment.merchant();
+        long order = payment.order();
+        memberships.saveAndFlush(new MerchantMembership(merchant, "operator", MembershipRole.OPERATOR));
+        when(verifier.verify(any())).thenAnswer(invocation ->
+                Optional.of(new Evidence(invocation.getArgument(0), "fixture-address-approved")));
+        confirm(payment);
+        long shipment = shipping.prepare(merchant, "operator", order, UUID.randomUUID()).shipmentId();
+        long foreign = merchants.registerMerchant(new MerchantRegistrationCommand("B", "B", "UTC")).id();
+        String insert = """
+                insert into tenant_shipment_addresses
+                    (merchant_id, order_id, shipment_id, address_version, key_ref, nonce, ciphertext)
+                values (?, ?, ?, ?, ?, ?, ?)
+                """;
+        var key = UUID.randomUUID();
+        var nonce = new byte[12];
+        var payload = new byte[48];
+        assertThatThrownBy(() -> jdbc.update(insert, foreign, order, shipment, 1, key, nonce, payload))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThat(jdbc.update(insert, merchant, order, shipment, 1, key, nonce, payload)).isOne();
+        assertThatThrownBy(() -> jdbc.update(insert, merchant, order, shipment, 2, key, nonce, payload))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update(insert, merchant, order, shipment, 1, UUID.randomUUID(), nonce, payload))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update tenant_shipment_addresses set nonce = ? where key_ref = ?",
+                nonce, key)).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update(insert, merchant, order, shipment, 2, UUID.randomUUID(), nonce, new byte[16]))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    @Test
     void preparesOneParcelOnlyForAuthorizedCommittedLineOrder(
             @Autowired ShipmentPreparation shipping, @Autowired MerchantMembershipRepository memberships) {
         var line = preparedLine();

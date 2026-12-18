@@ -33,6 +33,9 @@ class ShippingBoundaryTest {
             }
         });
         var scope = new AddressCipher.Scope(1, 2, 3);
+        assertThatThrownBy(() -> cipher.seal(scope, new byte[4097])).isInstanceOf(IllegalArgumentException.class);
+        assertThat(known).isEmpty();
+        assertThat(cipher.seal(scope, new byte[4096]).ciphertext()).hasSize(4112);
         byte[] data = "synthetic-only".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         var first = cipher.seal(scope, data);
         var next = cipher.seal(new AddressCipher.Scope(1, 2, 4), data);
