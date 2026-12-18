@@ -60,7 +60,8 @@ class OutboxPublisherServiceTest {
                 outboxEventPublisher,
                 outboxEventRepository,
                 OUTBOX_PROPERTIES,
-                new CommerceRecoveryMetrics(meterRegistry)
+                new CommerceRecoveryMetrics(meterRegistry),
+                org.springframework.transaction.support.TransactionOperations.withoutTransaction()
         );
     }
 
@@ -72,7 +73,10 @@ class OutboxPublisherServiceTest {
                 .thenReturn(List.of(outboxEvent));
         when(outboxEventRepository.claimPublishableEvent(eq(1L), eq(List.of(OutboxStatus.READY, OutboxStatus.RETRY_WAIT)), any(LocalDateTime.class)))
                 .thenReturn(1);
-        when(outboxEventRepository.findById(1L)).thenReturn(Optional.of(outboxEvent));
+        when(outboxEventRepository.findById(1L)).thenAnswer(invocation -> {
+            outboxEvent.markProcessing();
+            return Optional.of(outboxEvent);
+        });
         when(outboxEventPublisher.publish(message(outboxEvent))).thenReturn(OutboxPublishResult.success());
 
         int publishedCount = outboxPublisherService.publishReadyEvents(100);
@@ -92,7 +96,10 @@ class OutboxPublisherServiceTest {
                 .thenReturn(List.of(outboxEvent));
         when(outboxEventRepository.claimPublishableEvent(eq(1L), eq(List.of(OutboxStatus.READY, OutboxStatus.RETRY_WAIT)), any(LocalDateTime.class)))
                 .thenReturn(1);
-        when(outboxEventRepository.findById(1L)).thenReturn(Optional.of(outboxEvent));
+        when(outboxEventRepository.findById(1L)).thenAnswer(invocation -> {
+            outboxEvent.markProcessing();
+            return Optional.of(outboxEvent);
+        });
         when(outboxEventPublisher.publish(message(outboxEvent)))
                 .thenReturn(OutboxPublishResult.failure("IllegalStateException", "broker unavailable"));
 
@@ -121,7 +128,10 @@ class OutboxPublisherServiceTest {
                 .thenReturn(List.of(outboxEvent));
         when(outboxEventRepository.claimPublishableEvent(eq(1L), eq(List.of(OutboxStatus.READY, OutboxStatus.RETRY_WAIT)), any(LocalDateTime.class)))
                 .thenReturn(1);
-        when(outboxEventRepository.findById(1L)).thenReturn(Optional.of(outboxEvent));
+        when(outboxEventRepository.findById(1L)).thenAnswer(invocation -> {
+            outboxEvent.markProcessing();
+            return Optional.of(outboxEvent);
+        });
         when(outboxEventPublisher.publish(message(outboxEvent)))
                 .thenReturn(OutboxPublishResult.failure("IllegalStateException", "still unavailable"));
 
