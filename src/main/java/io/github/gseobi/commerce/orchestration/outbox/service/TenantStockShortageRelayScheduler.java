@@ -14,9 +14,9 @@ class TenantStockShortageRelayScheduler {
     private final OutboxProperties properties;
     private final TenantStockShortageRelay relay;
 
-    @Scheduled(fixedDelayString = "${app.outbox.publish-fixed-delay}")
+    @Scheduled(scheduler = "shortageScheduler", fixedDelayString = "${app.outbox.publish-fixed-delay}")
     public void publishReadyEvents() {
-        for (int attempt = 0; attempt < properties.batchSize(); attempt++) {
+        for (int attempt = 0; attempt < properties.batchSize() && !Thread.currentThread().isInterrupted(); attempt++) {
             if (!relay.publishNext()) {
                 return;
             }

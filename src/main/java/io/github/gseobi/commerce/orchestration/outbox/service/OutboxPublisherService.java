@@ -43,6 +43,9 @@ public class OutboxPublisherService {
         );
         int publishedCount = 0;
         for (OutboxEvent candidateEvent : readyEvents) {
+            if (Thread.currentThread().isInterrupted()) {
+                break;
+            }
             int claimed = outboxEventRepository.claimPublishableEvent(
                     candidateEvent.getId(),
                     PUBLISHABLE_STATUSES,

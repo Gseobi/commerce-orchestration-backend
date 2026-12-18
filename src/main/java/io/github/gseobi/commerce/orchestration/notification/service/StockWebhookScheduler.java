@@ -52,7 +52,7 @@ class StockWebhookScheduler {
         }
     }
 
-    @Scheduled(fixedDelayString = "${app.stock-webhook.delay:5s}")
+    @Scheduled(scheduler = "webhookScheduler", fixedDelayString = "${app.stock-webhook.delay:5s}")
     public void dispatch() {
         for (int i = 0; i < 20 && !Thread.currentThread().isInterrupted(); i++) {
             var pending = store.claim(merchant, destination);
