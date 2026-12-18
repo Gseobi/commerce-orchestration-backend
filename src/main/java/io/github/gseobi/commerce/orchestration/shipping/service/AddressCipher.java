@@ -11,6 +11,8 @@ import javax.crypto.spec.GCMParameterSpec;
 
 /** No default provider. Resolve keys from authenticated shipment context, never from request data. */
 final class AddressCipher {
+    private static final int MAX_ADDRESS_BYTES = 4096;
+
     interface Keys {
         // Allocate a fresh per-snapshot AES key and retain only its wrapped form outside this process.
         UUID allocate(Scope scope) throws GeneralSecurityException;
@@ -34,7 +36,7 @@ final class AddressCipher {
     record Envelope(UUID keyRef, byte[] nonce, byte[] ciphertext) {
         Envelope {
             Objects.requireNonNull(keyRef);
-            if (nonce.length != 12 || ciphertext.length <= 16) {
+            if (nonce.length != 12 || ciphertext.length <= 16 || ciphertext.length > MAX_ADDRESS_BYTES + 16) {
                 throw new IllegalArgumentException("Invalid encrypted address");
             }
             nonce = nonce.clone();
@@ -55,8 +57,8 @@ final class AddressCipher {
 
     Envelope seal(Scope scope, byte[] address) throws GeneralSecurityException {
         Objects.requireNonNull(scope);
-        if (address.length == 0) {
-            throw new IllegalArgumentException("Empty address");
+        if (address.length == 0 || address.length > MAX_ADDRESS_BYTES) {
+            throw new IllegalArgumentException("Invalid address size");
         }
         UUID key = keys.allocate(scope);
         byte[] nonce = new byte[12];
