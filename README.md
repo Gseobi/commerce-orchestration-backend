@@ -37,11 +37,13 @@ OIDC READ 권한으로 `GET /api/merchants/{merchantId}/orders/{orderId}/recover
 실제 PG 실행, 운영 알림 수신처·비밀 저장소 연결, 결제 후 취소·환불과 공개 초대 발급은 후속 범위입니다.
 [구현 기준선](docs/project-status.md) · [API 명세](docs/openapi/openapi.yaml) · [후속 작업](docs/productization/saas-progress.md)
 
+[P0~P6 보안 및 운영 설계](docs/productization/operational-design-v37.md)에서 변경별 적용 조건, 장애 복구와 출시 전 검증 범위를 확인합니다.
+
 ## 제품화 P0 실습 · 가맹점 결제 승인 → 정산 요청
 
 검증된 승인은 주문 `PAID`, 결제 `APPROVED`, 감사 기록, 정산 요청 outbox를 함께 커밋합니다. Kafka consumer는 동일 요청을 다시 받아도 내부 정산 행을 한 건만 만들며, relay는 만료된 lease를 회수하고 이전 worker의 완료 처리를 차단합니다.
 
-Java 21, Docker daemon, Python 3이 있는 환경에서 다음 명령으로 격리된 PostgreSQL과 Kafka를 띄워 검증합니다.
+Java 21 GA (21.0.13.1 이상), Docker daemon, Python 3이 있는 환경에서 다음 명령으로 격리된 PostgreSQL과 Kafka를 띄워 검증합니다.
 
 ```bash
 ./scripts/demo-tenant-settlement.sh
@@ -472,7 +474,7 @@ notification 실패는 주문 자체를 되돌리기보다 retry, manual interve
 
 ### Prerequisites
 
-- Java 21
+- Java 21 GA (21.0.13.1 이상). `java -version`과 `./gradlew --version`에서 실제 실행 JVM을 확인합니다.
 - Docker
 
 ### Quick Start

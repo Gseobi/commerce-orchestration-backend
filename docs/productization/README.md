@@ -2,7 +2,7 @@
 
 ## 1. Purpose
 
-이 문서는 기존 포트폴리오 프로젝트를 소규모 사업자와 개인 사업자가 사용할 수 있는 커머스 운영 백엔드로 확장하기 위한 기준 문서입니다.
+이 문서는 기존 거래 처리 시스템을 소규모 사업자와 개인 사업자가 사용할 수 있는 커머스 운영 백엔드로 확장하기 위한 기준 문서입니다.
 
 현재 저장소는 주문 이후 payment, settlement, notification, outbox 흐름의 신뢰성과 복구 가능성을 보여주는 기반입니다. 상품 판매에 필요한 전체 제품 기능이 이미 구현되어 있다는 의미는 아닙니다. 아래 항목은 `Current`, `Planned`, `Deferred`로 구분하며, 코드와 테스트가 없는 기능을 구현 완료로 표현하지 않습니다.
 
@@ -92,6 +92,8 @@ external adapters: PG providers, message channels, carriers
 
 ### P0 - Product foundation
 
+[V37 운영 기준](operational-design-v37.md#p0) · 인증 주체와 가맹점 소유권을 분리 검증하고 런타임 보안 기준을 적용한다.
+
 Status: `In Progress`
 
 Current progress:
@@ -121,6 +123,8 @@ Exit criteria:
 
 ### P1 - Catalog, order line, inventory
 
+[V37 운영 기준](operational-design-v37.md#p1) · 입력 크기와 중복 필드를 제한하고 재고 잠금 순서를 유지한다.
+
 Status: `In Progress`
 
 내부 상품·SKU/주문 가격 스냅샷, V26 예약·확정·해제,
@@ -142,6 +146,8 @@ Exit criteria:
 
 ### P2 - Notification channels
 
+[V37 운영 기준](operational-design-v37.md#p2) · 웹훅 회수 범위를 가맹점별로 제한하고 전송 결과가 불확실하면 검토로 보낸다.
+
 Status: `In Progress`
 
 1. channel-neutral notification port와 template model
@@ -155,6 +161,8 @@ Exit criteria:
 - provider 오류 코드가 내부 failure category로 정규화됩니다.
 
 ### P3 - Payment provider platform
+
+[V37 운영 기준](operational-design-v37.md#p3) · 외부 승인 결과가 불명확하면 조회와 대사 전까지 중복 승인을 차단한다.
 
 Status: `In Progress`
 
@@ -173,6 +181,8 @@ Exit criteria:
 
 ### P4 - Recovery policy
 
+[V37 운영 기준](operational-design-v37.md#p4) · 발행 실패와 소비 실패를 구분하고 재처리 대상 및 근거를 보존한다.
+
 Status: `In Progress`
 
 1. merchant timezone, 영업 시간, 휴일/비지타임 정책
@@ -187,6 +197,8 @@ Exit criteria:
 - 자동 환불은 금액/횟수 제한과 수동 승인 경계를 가집니다.
 
 ### P5 - Shipping and tracking
+
+[V37 운영 기준](operational-design-v37.md#p5) · 주소 복호화 권한과 운송사 접수 확인을 재출고 조건에 포함한다.
 
 Status: `In Progress`
 
@@ -204,6 +216,8 @@ Exit criteria:
 - 개인정보가 로그와 event payload에 불필요하게 노출되지 않습니다.
 
 ### P6 - Operability and release readiness
+
+[V37 운영 기준](operational-design-v37.md#p6) · 통합 검증과 복구 리허설, 자원 실측을 출시 조건으로 둔다.
 
 Status: `In Progress`
 
@@ -239,7 +253,7 @@ Exit criteria:
 - event schema 또는 public API 호환성 변경
 - 자동 환불처럼 금전적 부작용이 있는 정책 추가
 
-## 8. Immediate Next Unit
+## 8. 구현 이력과 후속 과제
 
 `merchant foundation`과 `merchant membership access`는 main에 병합했습니다.
 다음 방향은 사용자 선택에 따라 외부 OIDC/JWT 검증이며, [OIDC Membership Security Adapter 설계](oidc-membership-security-design.md)를 기준으로 진행합니다.
