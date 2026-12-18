@@ -15,12 +15,22 @@ class StockWebhookStore {
 
     record Claim(long movementId, int attempts, String payload) {}
 
-    public Optional<Claim> claim(long merchant, String destination) {
-        jdbc.update("""
-                update stock_shortage_notification_inbox set status = 'REVIEW',
+    public int expireClaims(long merchant) {
+        return jdbc.update("""
+                with expired as (
+                    select i.movement_id from stock_shortage_notification_inbox i
+                    join inventory_shortage_events e using (movement_id)
+                    where e.merchant_id = ? and i.status = 'PROCESSING'
+                      and i.lease_until <= statement_timestamp()
+                    order by i.lease_until, i.movement_id limit 20 for update of i skip locked
+                )
+                update stock_shortage_notification_inbox i set status = 'REVIEW',
                     failure_code = 'LEASE_EXPIRED', lease_until = null
-                where status = 'PROCESSING' and lease_until <= clock_timestamp()
-                """);
+                from expired where i.movement_id = expired.movement_id
+                """, merchant);
+    }
+
+    public Optional<Claim> claim(long merchant, String destination) {
         return jdbc.query("""
                 with candidate as (
                     select i.movement_id from stock_shortage_notification_inbox i

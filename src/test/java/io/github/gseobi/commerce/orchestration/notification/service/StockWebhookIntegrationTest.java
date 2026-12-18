@@ -104,6 +104,9 @@ class StockWebhookIntegrationTest extends TestcontainersIntegrationSupport {
         var claim = store.claim(merchant, "a".repeat(64)).orElseThrow();
         assertThat(store.claim(merchant, "a".repeat(64))).isEmpty();
         jdbc.update("update stock_shortage_notification_inbox set lease_until = current_timestamp");
+        long other = merchants.registerMerchant(new MerchantRegistrationCommand("SECOND", "Other", "UTC")).id();
+        new StockWebhookScheduler(store, other, url, "test", client).dispatch();
+        assertThat(status()).isEqualTo("PROCESSING");
         worker.dispatch();
         store.finish(claim, 200);
         assertThat(status()).isEqualTo("REVIEW");
