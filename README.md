@@ -1,11 +1,15 @@
 # commerce-orchestration-backend
 
-소규모 사업자의 주문·재고·결제·정산·알림을 연결하는 Spring Boot 기반 이커머스 백엔드입니다.
+소규모 사업자가 주문을 받고 재고를 예약한 뒤 결제 결과에 따라 정산과 출고를 준비할 수 있도록 돕는 Spring Boot 기반 이커머스 백엔드입니다.
 
-[주문별 복구 정책](docs/productization/recovery-and-redispatch.md)은 주문 생성 당시의 정책 버전을 고정하고 판단 사유와 처리자를 기록합니다. OIDC에서 `GET·PUT /api/merchants/{merchantId}/recovery-policy`로 신규 주문의 정산 재시도 한도를 조회·변경합니다.
-OIDC READ 권한으로 `GET /api/merchants/{merchantId}/orders/{orderId}/recovery-decisions`에서 주문별 판단 이력을 조회합니다.
+**주문 한 건이 처리되는 과정**
 
-[출고 준비](docs/productization/tenant-shipping-tracking-contract.md)는 재고 차감이 확정된 결제 완료 주문을 소포 하나로 묶습니다. 내부 API로 상태를 조회하고 택배사 접수 전 준비를 취소할 수 있습니다. 재출고 사전 점검은 미환불·미접수 증거 확인 전까지 신규 출고를 생성하지 않습니다.
+1. 주문을 생성할 때 SKU별 가격과 복구 정책 버전을 고정하고 재고를 예약합니다.
+2. 승인이 확인되면 재고를 차감하고 정산 요청 이벤트를 저장합니다. 결과가 불확실하면 예약을 유지합니다.
+3. Kafka 소비자가 내부 정산 요청을 생성합니다. 같은 이벤트가 다시 도착해도 정산 요청은 한 건만 남습니다.
+4. 재고 차감이 확정된 결제 완료 주문은 소포 하나로 출고를 준비할 수 있습니다. 실제 지급과 택배사 접수는 아직 연동하지 않았습니다.
+
+[결제 승인과 정산 요청 실습](#settlement-demo) · [로컬 실행](#12-로컬-실행) · [검증 방법](#8-현재-검증-범위) · [운영 설계](docs/productization/operational-design-v37.md)
 
 ## 프로젝트의 출발과 제품화 방향
 
@@ -25,6 +29,8 @@ OIDC READ 권한으로 `GET /api/merchants/{merchantId}/orders/{orderId}/recover
 
 | 영역 | 제공 범위 |
 |---|---|
+| [주문별 복구 정책](docs/productization/recovery-and-redispatch.md) | `GET·PUT /api/merchants/{merchantId}/recovery-policy`로 신규 주문의 정산 재시도 한도를 관리합니다. READ 권한으로 `GET /api/merchants/{merchantId}/orders/{orderId}/recovery-decisions`에서 판단 사유와 처리자를 확인합니다. |
+| [출고 준비와 배송지 보호](docs/productization/tenant-shipping-tracking-contract.md) | 내부 API로 출고 준비 상태를 조회하고 접수 전에 취소할 수 있습니다. 재출고는 환불 여부와 기존 접수 여부를 확인할 때까지 차단합니다. 운송사 연동 계약, AES-GCM 암호화 코드와 V38 저장 제약을 마련했습니다. 실제 주소 입력·저장과 운영 키 관리 서비스는 아직 연결하지 않았습니다. |
 | 재고 발행 복구 | [재고 부족 발행 실패 목록과 재등록](docs/productization/tenant-stock-shortage.md#kafka-발행-실패-복구)을 가맹점 권한과 버전으로 제어합니다. |
 | 웹훅 수동 확인 | OIDC READ 권한으로 [REVIEW 목록](docs/productization/stock-webhook.md#수동-확인-목록)을 조회하고 WRITE 권한으로 확인을 기록합니다. |
 | 가맹점 API | OIDC로 스토어·주문 헤더·정산 DLQ를 조회하고 주문을 생성·결제 전 취소하거나 정산 DLQ를 재등록합니다. 조회는 READ, 변경은 WRITE membership을 확인합니다. [Membership 초대 수락](docs/productization/tenant-invitation-http-contract.md)은 OIDC로 확인된 수신자에게 열려 있습니다. |
@@ -39,6 +45,8 @@ OIDC READ 권한으로 `GET /api/merchants/{merchantId}/orders/{orderId}/recover
 
 [P0~P6 보안 및 운영 설계](docs/productization/operational-design-v37.md)에서 변경별 적용 조건, 장애 복구와 출시 전 검증 범위를 확인합니다.
 
+<a id="settlement-demo"></a>
+
 ## 제품화 P0 실습 · 가맹점 결제 승인 → 정산 요청
 
 검증된 승인은 주문 `PAID`, 결제 `APPROVED`, 감사 기록, 정산 요청 outbox를 함께 커밋합니다. Kafka consumer는 동일 요청을 다시 받아도 내부 정산 행을 한 건만 만들며, relay는 만료된 lease를 회수하고 이전 worker의 완료 처리를 차단합니다.
@@ -50,23 +58,6 @@ Java 21 GA (21.0.13.1 이상), Docker daemon, Python 3이 있는 환경에서 �
 ```
 
 fixture verifier를 사용하는 내부 흐름입니다. 운영 PG 연결, 가맹점 결제 HTTP API, 지급·대사는 후속 범위입니다. [데모 결과와 복구 계약](docs/flows/tenant-settlement-request.md), [확인할 테스트](docs/verification-matrix.md#tenant-settlement-request-and-relay-recovery)를 참고하세요.
-
-핵심 포인트는 세 가지입니다.
-
-- **무엇을 제어하나:**  
-  order 이후 payment, settlement, notification, outbox publish를 하나의 orchestration 흐름으로 제어하고, 각 단계의 상태 전이와 실패 지점을 데이터로 남깁니다.
-- **무엇을 증명하나:**  
-  커머스 거래 흐름에서 중요한 explicit state transition, failure branching, compensation, retry/dead-letter, admin reprocessing, Modulith boundary, Flyway + integration-test 기준선을 함께 보여줍니다.
-- **어디를 보면 되나:**  
-  먼저 이 README에서 전체 문제 정의와 검증 범위를 보고, 이어서 [Docs Index](/docs/README.md), [Architecture Notes](/docs/architecture/README.md), [Flow Notes](/docs/flows/README.md)를 보면 됩니다.
-
-이 레포는 CRUD 화면 수나 엔드포인트 수보다 아래를 먼저 증명하는 데 초점을 둡니다.
-
-- `CommerceOrchestrationService`를 중심으로 order lifecycle과 후속 거래 흐름을 명시적으로 제어하는 것
-- 상태 전이, 실패 분기, 운영 복구 지점을 `order status`, `orchestration step`, `outbox event`, `notification event`, `audit log`로 남기는 것
-- settlement 실패와 notification 실패를 같은 오류로 뭉개지 않고, 서로 다른 보상 / 재처리 / 무시 가능 실패 정책으로 분리하는 것
-- outbox retry/dead-letter와 notification retry/manual intervention 흐름을 통해 실패 후 복구 가능한 운영 지점을 드러내는 것
-- Spring Modulith 기준으로 module boundary를 검증하고, Testcontainers 기반 integration test로 실제 흐름을 확인하는 것
 
 ---
 
@@ -132,24 +123,10 @@ draw.io 자산은 [Diagram Guide](/docs/diagrams/README.md) 기준으로 관리�
 
 ## 2. Snapshot
 
-- **역할:**  
-  주문 생성 이후 payment, settlement, notification, outbox publish를 orchestration 관점에서 제어하는 backend
-- **핵심 문제:**  
-  결제 성공 이후 정산 실패, 알림 실패, 이벤트 발행 실패처럼 일부 후속 처리만 실패했을 때 내부 상태를 어떻게 남기고 복구할 것인가
-- **강점:**  
-  explicit state transition, compensation 분리, notification retry/manual/ignore 정책, outbox retry/dead-letter, admin reprocessing, idempotency/claim 기반 reliability hardening
-- **거래/연동 관점:**  
-  외부 payment provider 연동 골격, settlement failure compensation, outbox 기반 후속 publish 분리를 통해 거래 흐름의 정합성과 복구 가능성을 보여줍니다.
-- **모듈 구조:**  
-  Spring Modulith 기반으로 `*.api` 공개 계약과 `ApplicationModules.verify()` 검증을 사용합니다.
-- **의존성 상태:**  
-  현재 build.gradle은 검증된 구현 범위 기준으로 정리되어 있습니다.  
-  Spring MVC + WebClient + Security + JPA/Flyway + Kafka + Modulith + Testcontainers 조합을 유지합니다.
-- **현재 로컬 검증:**  
-  `./gradlew clean test --rerun-tasks`,  
-  `./gradlew clean integrationTest --rerun-tasks --stacktrace` 기준 통과
-- **현재 CI 상태:**  
-  GitHub Actions는 `build-and-test`, `integration-test` 두 job으로 유지 중이며, compile/test/integration 검증 의미를 유지합니다.
+- **실행 환경** — Java 21 GA 21.0.13.1 이상과 Spring Boot 4.0.10을 사용합니다. CI와 애플리케이션 시작 시 JVM 버전을 검사합니다.
+- **모듈 경계** — Spring Modulith의 `*.api` 공개 계약과 `ApplicationModules.verify()`로 의존 방향을 검증합니다.
+- **데이터와 메시지** — PostgreSQL에 거래 상태와 발행할 이벤트를 함께 기록하고 Flyway로 스키마를 관리합니다. Kafka 발행 실패와 소비 실패는 별도로 추적합니다.
+- **운영 관측** — [로컬 측정 도구](docs/operations/local-runtime-probe.md)로 health 응답 지연과 JVM·컨테이너 자원 사용량을 비교할 수 있습니다. 주문 처리 용량은 별도 부하 테스트로 확인해야 합니다.
 
 ---
 
@@ -303,6 +280,12 @@ callback flow 자체는 아직 구현하지 않았습니다.
 - publish 실패 시 `retryCount`, `failureCode`, `failureReason`, `nextAttemptAt`이 갱신됩니다.
 - `maxRetryCount`를 초과하면 `DEAD_LETTER`로 전환됩니다.
 
+### 발행 결과가 불확실하거나 소비에 실패한 경우
+
+- 기존 자동 Outbox 배치는 선점과 완료를 별도 트랜잭션으로 처리하고 그 사이에 Kafka로 전송합니다. 90초가 지난 `PROCESSING`은 `PUBLISH_OUTCOME_UNKNOWN`으로 격리합니다. 재등록 전에 실제 처리 여부를 대조합니다.
+- 테넌트 소비자는 재시도 가능한 오류에 대해 1초 간격으로 두 번 더 시도합니다. JSON 처리 오류는 바로 격리합니다. `tenant_consumer_failures`에는 토픽·파티션·오프셋·오류 유형·기록 시각만 저장하므로 원문 확인은 브로커 보존 기간 안에 진행합니다.
+- 정산 발행, 재고 발행, 웹훅은 활성화한 작업별로 전용 스케줄러를 사용합니다. 웹훅은 한 주기에 해당 가맹점의 만료 건을 최대 20건까지 회수합니다.
+
 ### Compensation
 
 - settlement 실패:  
@@ -382,15 +365,23 @@ body가 없거나 값이 비어 있으면 audit detail에는 `operatorId=unknown
 - 반복 실패 시 retry backoff 또는 `MANUAL_INTERVENTION_REQUIRED` 전환
 - Spring Modulith `ApplicationModules.verify()` 기반 module boundary 검증
 
-GitHub Actions workflow도 아래 두 job을 수행합니다.
+### CI와 전체 회귀 검증
 
-- `build-and-test`  
-  `compileJava`, `test`, unit report upload
-- `integration-test`  
-  `integrationTest`, integration report upload
+[GitHub Actions](.github/workflows/ci.yml)는 `build-and-test` 작업에서 [변경 범위](scripts/ci_scope.py)를 계산합니다. 모듈 변경은 영향받는 테스트를 선택하고 DB 마이그레이션은 전체 검증을 실행합니다. 루트 README만 변경한 PR은 실행 대상에서 제외합니다.
 
-이번 정리 시점의 로컬 재검증에서는 `test`, `integrationTest` 기준선을 다시 확인했습니다.  
-README에서는 구현 범위를 과장하지 않고, "무엇을 검증하는 레포인지"와 "어디까지 확인했는지"를 분리해 적습니다.
+Docker가 실행 중인 환경에서 전체 테스트를 다시 실행하려면 아래 명령을 사용합니다.
+
+```bash
+python3 -B -m unittest discover -s scripts -p 'test_*.py'
+./gradlew clean test integrationTest
+```
+
+| 검증 대상 | 기본 | 통합 | 결과 |
+|---|---:|---:|---|
+| [#107 OIDC 입력 제한](https://github.com/Gseobi/commerce-orchestration-backend/actions/runs/50240709882) | 88 | 39 | 통과 |
+| [#108 배송지 저장 제약과 전체 회귀](https://github.com/Gseobi/commerce-orchestration-backend/actions/runs/50240862199) | 206 | 223 | 통과 |
+
+각 결과는 병합 전 해당 PR에서 실행한 기록입니다. 운영 IdP와 KMS, 실제 배송사 연동은 검증 범위에 포함되지 않습니다.
 
 ---
 
@@ -487,11 +478,11 @@ SPRING_PROFILES_ACTIVE=local APP_SECURITY_MODE=demo ./gradlew bootRun
 기본 로컬 값은 아래를 사용합니다.
 
 - PostgreSQL: `jdbc:postgresql://localhost:5432/commerce_orchestration`
-- Kafka: `localhost:9092`
+- Kafka 호스트 접속은 `localhost:9092`, Compose 내부 접속은 `kafka:29092`입니다.
 - Kafka UI: `http://localhost:8085`
 - payment provider mode: `mock`
 
-`.env.example`을 참고해 환경변수를 맞출 수 있습니다.
+Compose는 DB·Kafka·Kafka UI의 호스트 포트를 `127.0.0.1`에만 바인딩합니다. `.env.example`을 참고해 환경변수를 맞출 수 있습니다.
 
 ### Authentication Modes / 인증 범위
 
@@ -500,7 +491,8 @@ SPRING_PROFILES_ACTIVE=local APP_SECURITY_MODE=demo ./gradlew bootRun
 `prod` 또는 `production` profile과 demo 조합은 시작 시 거부됩니다.
 
 `APP_SECURITY_MODE=oidc`는 `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_JWK_SET_URI`를 모두 요구합니다.
-설정된 HTTPS JWKS의 RS256 서명, issuer/audience/시간/subject 및 `typ=at+jwt` access token을 검증합니다.
+토큰은 최대 8192자, `sub`는 최대 120자입니다. 공개키 조회 전에 식별자의 제어문자, `sub` 앞뒤 공백, 비어 있는 audience 항목을 거부합니다.
+설정한 HTTPS JWKS로 RS256 서명과 발급자·대상·유효 시간을 검증합니다. `typ`은 `at+jwt` 또는 `application/at+jwt`를 허용합니다.
 demo token 발급 bean은 생성하지 않으며 token role을 전역 ADMIN 권한으로 매핑하지 않습니다.
 OIDC는 스토어·주문 상세·정산 DLQ 조회에 active READ membership을, 주문 생성·결제 전 취소·정산 DLQ 재등록에 WRITE membership을 확인합니다.
 주문 상세는 `GET /api/merchants/{merchantId}/orders/{orderId}`에서 해당 가맹점의 주문 헤더를 반환합니다. 주문 생성은 `POST /api/merchants/{merchantId}/orders`와 UUID `Idempotency-Key`로 요청합니다. [주문 생성 요청 예시](docs/productization/tenant-order-write-boundary.md#oidc-주문-생성)를 참고하세요.
@@ -526,6 +518,8 @@ PAYMENT_PROVIDER_BASE_URL=http://localhost:8089 \
 
 DB 스키마는 Flyway migration을 기준으로 관리합니다.
 
+- [V38 배송지 암호문](src/main/resources/db/migration/V38__shipment_address_envelopes.sql) — 출고 준비 상태와 가맹점·주문 소유 관계를 확인하고 동일 버전 덮어쓰기와 키 참조 재사용을 차단합니다.
+- [V37 Kafka 소비 실패 격리](src/main/resources/db/migration/V37__quarantine_kafka_consumer_failures.sql) · [V36 주문별 복구 정책](src/main/resources/db/migration/V36__snapshot_order_recovery_policy.sql)
 - 초기 스키마: [V1__init.sql](src/main/resources/db/migration/V1__init.sql)
 - outbox retry / dead-letter 변경: [V2__outbox_retry_dead_letter.sql](src/main/resources/db/migration/V2__outbox_retry_dead_letter.sql)
 - notification admin policy 변경: [V3__notification_admin_policy.sql](src/main/resources/db/migration/V3__notification_admin_policy.sql)
