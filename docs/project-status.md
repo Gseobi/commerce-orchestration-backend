@@ -62,7 +62,9 @@ capability 근거는 [Verification Matrix](verification-matrix.md)에서 확인�
 
 ## Next Unit / 다음 개발 단위
 
-V36 이후에는 [진척도와 다음 작업 순서](productization/saas-progress.md)에 따라 재출고 검증, 정산 발행기 정책 연계, 복원 리허설을 병행합니다.
+[#95 설계 및 자원 사용 점검](operations/runtime-review-v36.md)에서 웹훅 회수 범위, 스케줄러 지연과 Kafka 장애 검증 순서를 확인합니다.
+
+V36 이후에는 [진척도와 다음 작업 순서](productization/saas-progress.md)에 따라 재출고 검증과 PC 복원 리허설을 계획합니다. 정산 발행기 정책 연계, 정책 관리와 판단 이력 조회는 #95까지 반영했습니다.
 아래 HB 기록은 기존 보강 흐름의 설명이며 상품·재고 구현 범위는 위 표를 따릅니다.
 
 읽기 전용 merchant-scoped store HTTP slice와 membership adapter를 구현했습니다.

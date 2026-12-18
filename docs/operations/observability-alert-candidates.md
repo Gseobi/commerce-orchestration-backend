@@ -6,7 +6,7 @@
 
 이 문서는 Prometheus/Grafana dashboard 구현 문서가 아닙니다. alert rule configuration도 아닙니다. 현재 코드에 존재하는 관측 신호와, 후속 운영 환경에서 합리적으로 둘 수 있는 alert/dashboard 후보를 분리해 설명하는 operational design 문서입니다.
 
-목표는 포트폴리오 검토자가 "운영에서 무엇을 봐야 하는가", "어떤 실패 조건이 중요해지는가", "metric name과 tag를 어떻게 설계해야 하는가"를 코드와 문서 범위 안에서 확인할 수 있게 하는 것입니다.
+목표는 개발자와 운영자가 "운영에서 무엇을 봐야 하는가", "어떤 실패 조건이 중요해지는가", "metric name과 tag를 어떻게 설계해야 하는가"를 코드와 문서 범위 안에서 확인할 수 있게 하는 것입니다.
 
 ## Current Implementation Boundary / 현재 구현 경계
 
