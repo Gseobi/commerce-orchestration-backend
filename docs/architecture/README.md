@@ -1,5 +1,7 @@
 # Architecture Notes
 
+[운영 설계 V37](../productization/operational-design-v37.md)은 모듈별 권한, 트랜잭션, 메시지 실패 처리와 자원 측정 기준을 정의합니다.
+
 현재 모듈 경계, 의존 방향, 테이블 관계를 정리한 문서입니다.
 
 이 프로젝트의 architecture 핵심은 주문 이후 흐름을 여러 service가 서로 직접 얽히는 구조로 만들지 않고, `CommerceOrchestrationService`가 후속 처리 흐름을 제어하되 각 domain은 자기 상태와 저장소를 소유하도록 나누는 것입니다.
