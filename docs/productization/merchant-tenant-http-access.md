@@ -66,3 +66,7 @@ revoke는 같은 token의 다음 요청에 반영되지만 이미 시작한 요�
 membership provisioning/초대/계정 연결, 실제 IdP 계정 설정, legacy aggregate/event tenant ownership은 미완료입니다.
 현재 코드는 일반 user-password 저장소를 추가하지 않습니다. 운영 membership을 demo username/email로 자동 생성하지 않습니다.
 전체 주문/결제 multi-tenant 보안이나 실서비스 공개 완료로 해석하지 않습니다.
+
+### OIDC 입력 한도
+
+서명된 토큰 문자열은 8192자까지 허용한다. sub는 Java String 길이 120 이하로 제한하고 앞뒤 공백과 제어문자를 거부한다. aud 배열은 모든 값이 유효한 문자열이어야 한다. 이 검사는 JWKS 요청보다 먼저 수행한다. 운영 IdP 연결 전 토큰 크기와 식별자 규칙을 대조하며 값을 잘라 계정에 매핑하지 않는다.
