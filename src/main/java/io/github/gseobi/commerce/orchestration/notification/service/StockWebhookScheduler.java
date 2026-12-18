@@ -54,6 +54,7 @@ class StockWebhookScheduler {
 
     @Scheduled(fixedDelayString = "${app.stock-webhook.delay:5s}")
     public void dispatch() {
+        store.expireClaims(merchant);
         for (int i = 0; i < 20 && !Thread.currentThread().isInterrupted(); i++) {
             var pending = store.claim(merchant, destination);
             if (pending.isEmpty()) {
