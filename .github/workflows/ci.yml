@@ -55,14 +55,15 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21.0.13+9.0.LTS'
+          java-version: '21'
+          check-latest: true
           cache: gradle
 
       - name: Verify Temurin security build
         if: steps.scope.outputs.mode != 'docs'
         run: |
           java -version
-          grep -E '^JAVA_RUNTIME_VERSION="21[.]0[.]13[+]9(-LTS)?"$' "$JAVA_HOME/release"
+          java src/main/java/io/github/gseobi/commerce/orchestration/config/RuntimeBaseline.java
 
       - name: Compile and run unit tests
         if: steps.scope.outputs.mode != 'docs'
