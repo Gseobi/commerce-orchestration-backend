@@ -26,9 +26,10 @@ public class TenantOrderWriteRepository {
         return jdbc.sql("""
                 insert into orders (ownership_mode, merchant_id, store_id, store_timezone,
                     store_recovery_policy, customer_id, total_amount, currency, status, created_at, updated_at,
-                    creation_request_id)
+                    creation_request_id, recovery_policy_version)
                 values ('TENANT', :merchantId, :storeId, :timezone, :recoveryPolicy, :customerId, :amount,
-                    :currency, 'CREATED', statement_timestamp(), statement_timestamp(), :requestId)
+                    :currency, 'CREATED', statement_timestamp(), statement_timestamp(), :requestId,
+                    (select max(version) from tenant_recovery_policies where merchant_id = :merchantId))
                 on conflict (merchant_id, creation_request_id)
                     where ownership_mode = 'TENANT' and creation_request_id is not null
                     do nothing
