@@ -19,6 +19,11 @@ import io.github.gseobi.commerce.orchestration.order.api.TenantOrderCommands;
 import io.github.gseobi.commerce.orchestration.order.api.TenantOrderPaymentClaim;
 import io.github.gseobi.commerce.orchestration.order.repository.OrderRepository;
 import io.github.gseobi.commerce.orchestration.order.repository.TenantOrderWriteRepository;
+import io.github.gseobi.commerce.orchestration.merchant.api.RecoveryDecision;
+import io.github.gseobi.commerce.orchestration.merchant.entity.MerchantMembership;
+import io.github.gseobi.commerce.orchestration.merchant.entity.MembershipRole;
+import io.github.gseobi.commerce.orchestration.merchant.repository.MerchantMembershipRepository;
+import io.github.gseobi.commerce.orchestration.order.api.OrderRecovery;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.util.List;
@@ -52,6 +57,43 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
     @Autowired private OrderRepository legacyOrders;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PlatformTransactionManager transactionManager;
+
+    @Test
+    void freezesRecoveryPolicyAcrossEditsAndAuditsOnlyAuthorizedDecisions(
+            @Autowired OrderRecovery recovery, @Autowired MerchantMembershipRepository memberships) {
+        long owner = merchant("A"), foreign = merchant("B"), storeId = store(owner);
+        memberships.saveAndFlush(new MerchantMembership(owner, "operator", MembershipRole.OPERATOR));
+        memberships.saveAndFlush(new MerchantMembership(foreign, "operator", MembershipRole.OPERATOR));
+        memberships.saveAndFlush(new MerchantMembership(owner, "viewer", MembershipRole.VIEWER));
+        long legacy = commands.create(owner, command(storeId)).orderId();
+        assertError(() -> recovery.publish(owner, "viewer", 0, 5), ErrorCode.FORBIDDEN);
+        assertThat(recovery.publish(owner, "operator", 0, 2)).isTrue();
+        assertThat(recovery.publish(owner, "operator", 0, 5)).isFalse();
+        UUID key = UUID.randomUUID();
+        long order = commands.createIdempotently(owner, key, command(storeId)).orderId();
+        assertThat(recovery.publish(owner, "operator", 1, 0)).isTrue();
+        assertThat(commands.createIdempotently(owner, key, command(storeId)).orderId()).isEqualTo(order);
+        long latest = commands.create(owner, command(storeId)).orderId();
+        var failure = RecoveryDecision.Failure.SETTLEMENT_PUBLISH_FAILED;
+        assertError(() -> recovery.assess(foreign, "operator", order, failure, 1, true), ErrorCode.BAD_REQUEST);
+        assertError(() -> recovery.assess(owner, "viewer", order, failure, 1, true), ErrorCode.FORBIDDEN);
+        assertThat(recovery.assess(owner, "operator", legacy, failure, 1, true).reason())
+                .isEqualTo(RecoveryDecision.Reason.POLICY_MISSING);
+        assertThat(recovery.assess(owner, "operator", order, failure, 1, true).action())
+                .isEqualTo(RecoveryDecision.Action.RETRY);
+        assertThat(recovery.assess(owner, "operator", latest, failure, 1, true).reason())
+                .isEqualTo(RecoveryDecision.Reason.RETRIES_DISABLED);
+        assertThat(jdbc.queryForList("""
+                select coalesce(policy_version, 0) from tenant_recovery_decisions
+                where actor_id = 'operator' order by id
+                """, Long.class)).containsExactly(0L, 1L, 2L);
+        assertThatThrownBy(() -> jdbc.update("update orders set recovery_policy_version = 2 where id = ?", order))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("delete from tenant_recovery_decisions"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update tenant_recovery_policies set max_retries = 3"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
 
     @Test
     void createsTenantOrderAndKeepsOriginalStoreSnapshot() {
@@ -416,11 +458,11 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
 
             assertThat(isolated.queryForList("""
                     select (to_jsonb(o) - 'store_id' - 'store_timezone' - 'store_recovery_policy'
-                        - 'creation_request_id')::text
+                        - 'creation_request_id' - 'recovery_policy_version')::text
                     from orders o order by id
                     """, String.class)).isEqualTo(before);
             assertThat(isolated.queryForObject("""
-                    select count(*) from orders where creation_request_id is not null
+                    select count(*) from orders where creation_request_id is not null or recovery_policy_version is not null
                     """, Long.class)).isZero();
             assertThat(isolated.queryForObject("select store_id from orders where id = ?", Long.class, historical))
                     .isNull();

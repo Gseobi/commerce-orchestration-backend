@@ -1,0 +1,59 @@
+package io.github.gseobi.commerce.orchestration.order.service;
+
+import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
+import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
+import io.github.gseobi.commerce.orchestration.merchant.api.MerchantAccessApplication;
+import io.github.gseobi.commerce.orchestration.merchant.api.MerchantPermission;
+import io.github.gseobi.commerce.orchestration.merchant.api.RecoveryDecision;
+import io.github.gseobi.commerce.orchestration.order.api.OrderRecovery;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@Transactional
+@RequiredArgsConstructor
+class OrderRecoveryService implements OrderRecovery {
+    private final JdbcTemplate jdbc;
+    private final MerchantAccessApplication access;
+
+    @Override
+    public boolean publish(long merchantId, String trustedActor, long expectedVersion, int maxRetries) {
+        var actor = access.authorize(merchantId, trustedActor, MerchantPermission.WRITE);
+        if (expectedVersion < 0 || expectedVersion == Long.MAX_VALUE || maxRetries < 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST);
+        }
+        return jdbc.update("""
+                insert into tenant_recovery_policies(merchant_id, version, max_retries, created_by)
+                select ?, ?, ?, ?
+                where (select coalesce(max(version), 0) from tenant_recovery_policies where merchant_id = ?) = ?
+                on conflict (merchant_id, version) do nothing
+                """, merchantId, expectedVersion + 1, maxRetries, actor.actorId(), merchantId, expectedVersion) == 1;
+    }
+
+    @Override
+    public RecoveryDecision assess(long merchantId, String trustedActor, long orderId,
+            RecoveryDecision.Failure failure, int retriesUsed, boolean replaySafe) {
+        var actor = access.authorize(merchantId, trustedActor, MerchantPermission.WRITE);
+        var decision = jdbc.query("""
+                select o.recovery_policy_version, p.max_retries
+                from orders o left join tenant_recovery_policies p
+                    on p.merchant_id = o.merchant_id and p.version = o.recovery_policy_version
+                where o.ownership_mode = 'TENANT' and o.merchant_id = ? and o.id = ?
+                """, (rs, row) -> {
+                    Long version = rs.getObject(1, Long.class);
+                    var snapshot = version == null ? null :
+                            new RecoveryDecision.Snapshot(merchantId, version, rs.getInt(2));
+                    return RecoveryDecision.evaluate(merchantId, snapshot, failure, retriesUsed, replaySafe);
+                }, merchantId, orderId).stream().findFirst()
+                .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST));
+        jdbc.update("""
+                insert into tenant_recovery_decisions(merchant_id, order_id, policy_version, failure,
+                    retries_used, replay_safe, action, reason, actor_id)
+                values (?, ?, nullif(?, 0), ?, ?, ?, ?, ?, ?)
+                """, merchantId, orderId, decision.version(), decision.failure().name(), retriesUsed,
+                replaySafe, decision.action().name(), decision.reason().name(), actor.actorId());
+        return decision;
+    }
+}
