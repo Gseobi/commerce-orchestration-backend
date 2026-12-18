@@ -59,6 +59,42 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
     @Autowired private PlatformTransactionManager transactionManager;
 
     @Test
+    void concurrentPolicyEditorsCannotOverwriteTheWinningVersion(
+            @Autowired OrderRecovery recovery, @Autowired MerchantMembershipRepository memberships) throws Exception {
+        long owner = merchant("RACE");
+        long shop = store(owner);
+        memberships.saveAndFlush(new MerchantMembership(owner, "first", MembershipRole.OPERATOR));
+        memberships.saveAndFlush(new MerchantMembership(owner, "second", MembershipRole.OPERATOR));
+        assertThat(recovery.publish(owner, "first", 0, 3)).isTrue();
+        var gate = new java.util.concurrent.CyclicBarrier(2);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var writes = new java.util.ArrayList<java.util.concurrent.Future<Boolean>>();
+            for (String actor : List.of("first", "second")) {
+                writes.add(pool.submit(() -> {
+                    var original = recovery.current(owner, actor).orElseThrow();
+                    gate.await(10, TimeUnit.SECONDS);
+                    return recovery.publish(owner, actor, original.version(), actor.equals("first") ? 0 : 5);
+                }));
+            }
+            boolean firstWon = writes.get(0).get(15, TimeUnit.SECONDS);
+            assertThat(writes.get(1).get(15, TimeUnit.SECONDS)).isEqualTo(!firstWon);
+            assertThat(recovery.current(owner, "first")).contains(new OrderRecovery.Policy(2, firstWon ? 0 : 5));
+            assertThat(jdbc.queryForList("""
+                    select created_by from tenant_recovery_policies where merchant_id = ? order by version
+                    """, String.class, owner)).containsExactly("first", firstWon ? "first" : "second");
+            long order = commands.create(owner, command(shop)).orderId();
+            var decision = recovery.assess(owner, "first", order,
+                    RecoveryDecision.Failure.SETTLEMENT_PUBLISH_FAILED, 0, true);
+            assertThat(decision.version()).isEqualTo(2);
+            assertThat(decision.action()).isEqualTo(firstWon
+                    ? RecoveryDecision.Action.MANUAL_REVIEW : RecoveryDecision.Action.RETRY);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void freezesRecoveryPolicyAcrossEditsAndAuditsOnlyAuthorizedDecisions(
             @Autowired OrderRecovery recovery, @Autowired MerchantMembershipRepository memberships) {
         long owner = merchant("A"), foreign = merchant("B"), storeId = store(owner);
