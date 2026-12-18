@@ -26,7 +26,7 @@ class StockRestoreIntegrationTest {
             DockerImageName.parse("postgres:16-alpine")).withDatabaseName("stock_source");
 
     @ParameterizedTest
-    @ValueSource(strings = {"29", "30", "32", "33", "34"})
+    @ValueSource(strings = {"29", "30", "32", "33", "34", "35"})
     void restoresSeparateDatabaseAndPreservesDeliveryState(String version) throws Exception {
         boolean shipping = Integer.parseInt(version) >= 32;
         boolean cancelled = Integer.parseInt(version) >= 33;
@@ -66,13 +66,19 @@ class StockRestoreIntegrationTest {
                     update tenant_shipments set status = 'CANCELLED', cancelled_by = 'operator',
                         cancellation_id = gen_random_uuid(), cancelled_at = statement_timestamp()
                     """;
-            if ("34".equals(version)) {
+            if (Integer.parseInt(version) >= 34) {
                 assertThatThrownBy(() -> original.update(cancel + ", prepared_by = 'replacement'"))
                         .isInstanceOf(DataIntegrityViolationException.class);
                 assertThatThrownBy(() -> original.update("update tenant_shipments set request_id = gen_random_uuid()"))
                         .isInstanceOf(DataIntegrityViolationException.class);
             }
             assertThat(original.update(cancel)).isOne();
+        }
+        if ("35".equals(version)) {
+            assertThat(original.update("""
+                    update catalog_skus set offer_version = offer_version + 1, unit_price = 19.25, sellable = false
+                    where merchant_id = 1 and id = 1 and offer_version = 0
+                    """)).isOne();
         }
         String dump = "/tmp/stock-" + version + ".dump";
         run("pg_dump", "-U", DB.getUsername(), "-Fc", "-f", dump, sourceName);
@@ -100,10 +106,16 @@ class StockRestoreIntegrationTest {
             assertThatThrownBy(() -> restored.update("update tenant_shipments set cancelled_by = 'replacement'"))
                     .isInstanceOf(DataIntegrityViolationException.class);
         }
-        if ("34".equals(version)) {
+        if (Integer.parseInt(version) >= 34) {
             assertThatThrownBy(() -> restored.update("delete from tenant_parcel_lines"))
                     .isInstanceOf(DataIntegrityViolationException.class);
             assertThatThrownBy(() -> restored.update("update tenant_parcels set shipment_id = shipment_id"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        }
+        if ("35".equals(version)) {
+            assertThat(restored.update("update catalog_skus set unit_price = 1 where id = 1 and offer_version = 0"))
+                    .isZero();
+            assertThatThrownBy(() -> restored.update("update catalog_skus set offer_version = -1 where id = 1"))
                     .isInstanceOf(DataIntegrityViolationException.class);
         }
         for (String table : tables) {
