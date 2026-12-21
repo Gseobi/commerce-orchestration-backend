@@ -289,7 +289,7 @@ callback flow 자체는 아직 구현하지 않았습니다.
 ### Compensation
 
 - settlement 실패:  
-  payment 취소 보상을 수행하고 주문을 `CANCELLED`로 마무리합니다.
+  결제 취소가 확인되면 주문을 `CANCELLED`로 마무리합니다. 미확정 시 `FAILED` 상태에서 PG 대사를 기다립니다.
 - notification 실패:  
   payment/settlement를 되돌리지 않고 notification policy에 따라 `AUTO_RETRY`, `MANUAL_INTERVENTION`, `IGNORE`로 분기합니다.
 

@@ -63,16 +63,24 @@ class PaymentService implements PaymentApplication {
         if (latestPayment == null) {
             throw new BusinessException(ErrorCode.PAYMENT_FAILED, "취소할 결제 이력이 없습니다.");
         }
-        PaymentProviderResult providerResult = paymentProviderClient.cancel(orderId, reason);
+        if (latestPayment.getStatus() == PaymentStatus.CANCELLED) {
+            return toResponse(latestPayment);
+        }
+        if (latestPayment.getStatus() != PaymentStatus.APPROVED) {
+            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "승인이 확인된 결제만 취소할 수 있습니다.");
+        }
+        PaymentProviderResult providerResult;
+        try {
+            providerResult = paymentProviderClient.cancel(orderId, reason);
+        } catch (RuntimeException failure) {
+            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "결제 취소 결과 확인이 필요합니다.");
+        }
+        if (providerResult == null || providerResult.status() != PaymentStatus.CANCELLED) {
+            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "결제 취소가 확인되지 않았습니다.");
+        }
         latestPayment.changeStatus(PaymentStatus.CANCELLED);
         latestPayment.changeProviderReference(providerResult.providerReference());
-        return PaymentResponse.of(
-                latestPayment.getId(),
-                latestPayment.getOrderId(),
-                latestPayment.getStatus().name(),
-                latestPayment.getAmount(),
-                latestPayment.getProviderReference()
-        );
+        return toResponse(latestPayment);
     }
 
     @Override
