@@ -17,6 +17,10 @@ final class MeasuredScheduler extends ThreadPoolTaskScheduler implements MeterBi
         setThreadNamePrefix(prefix);
         setPoolSize(1);
         setRemoveOnCancelPolicy(true);
+        setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
+        setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        setWaitForTasksToCompleteOnShutdown(true);
+        setAwaitTerminationSeconds(10);
     }
 
     @Override
