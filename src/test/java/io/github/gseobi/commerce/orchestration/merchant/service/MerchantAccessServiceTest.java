@@ -100,6 +100,19 @@ class MerchantAccessServiceTest {
     }
 
     @Test
+    void registrationAndAuthorizationRejectTheSameAmbiguousKeys() {
+        for (String invalid : java.util.List.of("user\nname", "actor" + (char) 0, "\u00a0actor",
+                "actor\u3000", "x".repeat(121), String.valueOf((char) 0xd800))) {
+            assertForbidden(1L, invalid, MerchantPermission.WRITE);
+            assertThatThrownBy(() -> new MerchantMembership(1L, invalid, MembershipRole.OPERATOR))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        verifyNoInteractions(merchantRepository, membershipRepository);
+        String exact = "가".repeat(120);
+        assertThat(new MerchantMembership(1L, exact, MembershipRole.VIEWER).getActorId()).isEqualTo(exact);
+    }
+
+    @Test
     void invalidMerchantAndPermissionAreForbiddenBeforeQuery() {
         assertForbidden(null, "actor-1", MerchantPermission.READ);
         assertForbidden(0L, "actor-1", MerchantPermission.READ);
