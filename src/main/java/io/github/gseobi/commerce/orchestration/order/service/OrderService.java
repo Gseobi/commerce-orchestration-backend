@@ -63,6 +63,15 @@ class OrderService implements OrderWorkflowAccess, OrderRecoveryApplication {
         );
     }
 
+    @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public OrderExecutionView lockForOrchestration(Long orderId) {
+        Order order = orderRepository.findLockedById(orderId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
+        return new OrderExecutionView(order.getId(), order.getStatus().name(),
+                order.getTotalAmount(), order.getDescription());
+    }
+
     private Order getOrderEntity(Long orderId) {
         return orderRepository.findById(orderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));

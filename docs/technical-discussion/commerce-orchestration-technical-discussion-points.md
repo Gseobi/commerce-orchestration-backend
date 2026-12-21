@@ -71,7 +71,7 @@ settlement 실패는 결제 승인 이후 거래 정합성에 영향을 주므�
 ### Implementation Evidence
 
 - `CommerceOrchestrationService#handleSettlementFailure`
-- [PaymentService#cancelLatestApprovedPayment](/src/main/java/io/github/gseobi/commerce/orchestration/payment/service/PaymentService.java)
+- [PaymentService#requestCancellation](/src/main/java/io/github/gseobi/commerce/orchestration/payment/service/PaymentService.java)
 - `CommerceOrchestrationService#handleNotificationFailure`
 - `NotificationHandlingPolicy`
 
@@ -97,7 +97,7 @@ settlement 실패는 결제 승인 이후 거래 정합성에 영향을 주므�
 ### Implementation Evidence
 
 - `CommerceOrchestrationService#paymentRequestId`
-- [PaymentService#approve](/src/main/java/io/github/gseobi/commerce/orchestration/payment/service/PaymentService.java)
+- [PaymentService#requestApproval](/src/main/java/io/github/gseobi/commerce/orchestration/payment/service/PaymentService.java)
 - `PaymentRepository#findByPaymentRequestId`
 
 ### Test / Verification Evidence
@@ -125,7 +125,7 @@ settlement 실패는 결제 승인 이후 거래 정합성에 영향을 주므�
 
 - `MockPaymentProviderClient`
 - `PaymentStatus.CONFIRMATION_REQUIRED`
-- [PaymentService#approve](/src/main/java/io/github/gseobi/commerce/orchestration/payment/service/PaymentService.java)
+- [PaymentService#requestApproval](/src/main/java/io/github/gseobi/commerce/orchestration/payment/service/PaymentService.java)
 
 ### Test / Verification Evidence
 

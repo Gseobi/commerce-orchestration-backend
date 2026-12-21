@@ -19,10 +19,10 @@
 - `ExternalPaymentProviderClient`는 WebClient 기반 external adapter입니다.
 - `ExternalPaymentProviderClient`는 `approvePath`, `cancelPath`, `baseUrl`, `apiKey`, `connectTimeout`, `readTimeout` 설정을 사용합니다.
 - `ExternalPaymentProviderClient`는 provider 응답 status를 `PaymentStatus.APPROVED`, `PaymentStatus.CANCELLED`, `PaymentStatus.FAILED`로 매핑합니다.
-- `PaymentService#approve`는 `paymentRequestId`로 기존 payment를 먼저 조회하고, 기존 row가 있으면 provider approve를 다시 호출하지 않습니다.
+- `PaymentService#requestApproval`는 `paymentRequestId`로 기존 payment를 먼저 조회하고, 기존 row가 있으면 provider approve를 다시 호출하지 않습니다.
 - `PaymentRepository#findByProviderTransactionId`와 `payments.provider_transaction_id` 컬럼은 callback/idempotency 확장을 위한 준비 지점입니다.
 - `MockPaymentProviderClient`는 description에 `PAYMENT_TIMEOUT_UNKNOWN`이 포함되면 `PaymentStatus.CONFIRMATION_REQUIRED`를 반환합니다.
-- `PaymentService#approve`는 `CONFIRMATION_REQUIRED` payment를 저장하지만 정상 승인으로 처리하지 않고 `PAYMENT_FAILED` branch로 넘깁니다.
+- `PaymentService#requestApproval`는 `CONFIRMATION_REQUIRED` payment를 저장하지만 정상 승인으로 처리하지 않고 `PAYMENT_FAILED` branch로 넘깁니다.
 
 현재 구현하지 않은 범위는 아래와 같습니다.
 
@@ -225,4 +225,15 @@ Status: Design Note / Future Scope
 정산 실패 시 취소 결과가 CANCELLED로 확인되어야 주문 취소와 보상 성공을 기록한다.
 빈 응답·통신 예외·미확정 결과에서는 마지막 승인 기록을 유지하고 주문과 보상 단계를 FAILED로 남긴다.
 운영자는 PAYMENT_CANCEL_REVIEW 감사를 확인하고 PG 원장과 대조한다. 자동 재취소는 실행하지 않는다.
-이미 취소된 결과를 순차 재조회하면 외부 호출을 생략한다. 동시 요청 선점과 외부 호출의 트랜잭션 분리는 후속 범위다.
+이미 취소된 결과를 순차 재조회하면 외부 호출을 생략한다. 동시 요청과 외부 호출은 아래 경계를 따른다.
+
+## 기존 주문의 선점과 결과 반영
+
+1. LEGACY 주문 행을 잠근 뒤 CREATED인 요청 하나만 PAYMENT_PENDING과 결제 준비 단계를 커밋한다. 다른 요청은 현재 상태를 반환한다.
+2. 외부 승인과 취소는 활성 트랜잭션이 없는 상태에서 실행한다. 승인 응답 유실 또는 호출 예외는 CONFIRMATION_REQUIRED로 보존한다.
+3. 승인 결과를 적용할 때 주문을 다시 잠그고 PAYMENT_PENDING을 확인한다. 결제 결과, 주문 전이, 단계 기록과 후속 이벤트를 같은 트랜잭션에 반영한다.
+4. 정산 실패 시 주문 FAILED와 PAYMENT_CANCEL_REQUESTED를 먼저 커밋한다. 외부 취소 후 성공 반영 시 FAILED 상태를 다시 검사한다.
+
+선점 직후 또는 외부 호출 후 프로세스가 종료되면 PAYMENT_PENDING이나 취소 요청 기록만 남을 수 있다.
+이 경우 주문 ID와 결제 요청 키로 PG 원장을 대조한다. 원장 확인 없이 CREATED로 되돌리거나 자동 재호출하지 않는다.
+자동 회수와 운영 PG 대사는 제공하지 않는다. 테넌트 승인 처리 경로에는 이 변경을 적용하지 않는다.

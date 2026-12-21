@@ -5,9 +5,15 @@ import java.util.List;
 
 public interface PaymentApplication {
 
-    PaymentResponse approve(String paymentRequestId, Long orderId, BigDecimal amount, String description);
+    /** Apply once inside the order's result transaction. No provider I/O in this step. */
+    @FunctionalInterface
+    interface Completion {
+        PaymentResponse apply();
+    }
 
-    PaymentResponse cancelLatestApprovedPayment(Long orderId, String reason);
+    Completion requestApproval(String paymentRequestId, Long orderId, BigDecimal amount, String description);
+
+    Completion requestCancellation(Long orderId, String reason);
 
     List<String> getPaymentStatuses(Long orderId);
 }

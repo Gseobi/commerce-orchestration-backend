@@ -22,7 +22,9 @@ import io.github.gseobi.commerce.orchestration.settlement.api.SettlementApplicat
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 @Service
 @RequiredArgsConstructor
@@ -44,36 +46,51 @@ class CommerceOrchestrationService implements OrderFlowUseCase {
     private final OutboxApplication outboxApplication;
     private final OrchestrationStepRepository orchestrationStepRepository;
 
-    @Transactional(noRollbackFor = BusinessException.class)
+    private final TransactionOperations transactions;
+
+    @Transactional(propagation = Propagation.NEVER)
     @Override
     public OrderFlowResponse orchestrate(Long orderId) {
-        OrderExecutionView order = orderWorkflowAccess.getOrderExecutionView(orderId);
+        OrderExecutionView order = transactions.execute(tx -> claim(orderId));
+        if (order != null) {
+            PaymentApplication.Completion approval = paymentApplication.requestApproval(
+                    paymentRequestId(orderId), orderId, order.totalAmount(), order.description());
+            BusinessException settlementFailure = transactions.execute(tx -> finishApproval(order, approval));
+            if (settlementFailure != null) {
+                compensate(orderId, settlementFailure);
+            }
+        }
+        return transactions.execute(tx -> getOrderFlow(orderId));
+    }
 
+    private OrderExecutionView claim(Long orderId) {
+        OrderExecutionView order = orderWorkflowAccess.lockForOrchestration(orderId);
         if (STATUS_COMPLETED.equals(order.status())
                 || STATUS_CANCELLED.equals(order.status())
                 || STATUS_NOTIFICATION_REQUESTED.equals(order.status())) {
             auditRecorder.record(orderId, "ORCHESTRATION_IDEMPOTENT_REPLAY",
                     "Existing state reused without re-processing");
-            return getOrderFlow(orderId);
+            return null;
         }
 
         if (!STATUS_CREATED.equals(order.status())) {
             auditRecorder.record(orderId, "ORCHESTRATION_REJECTED",
                     "Invalid state for orchestration: " + order.status());
-            return getOrderFlow(orderId);
+            return null;
         }
 
         recordStep(orderId, OrchestrationStepType.ORDER_CREATE, OrchestrationStepStatus.SUCCESS, "Order already created");
 
+        orderWorkflowAccess.markPaymentPending(orderId);
+        recordStep(orderId, OrchestrationStepType.PAYMENT, OrchestrationStepStatus.READY, "Payment requested");
+        return order;
+    }
+
+    private BusinessException finishApproval(OrderExecutionView order, PaymentApplication.Completion approval) {
+        Long orderId = order.orderId();
+        requireState(orderId, "PAYMENT_PENDING");
         try {
-            orderWorkflowAccess.markPaymentPending(orderId);
-            recordStep(orderId, OrchestrationStepType.PAYMENT, OrchestrationStepStatus.READY, "Payment requested");
-            PaymentResponse paymentResponse = paymentApplication.approve(
-                    paymentRequestId(orderId),
-                    orderId,
-                    order.totalAmount(),
-                    order.description()
-            );
+            PaymentResponse paymentResponse = approval.apply();
             if (!"APPROVED".equals(paymentResponse.status())) {
                 throw new BusinessException(ErrorCode.PAYMENT_FAILED, "Payment approval not confirmed");
             }
@@ -98,10 +115,27 @@ class CommerceOrchestrationService implements OrderFlowUseCase {
                     "Happy path orchestration completed");
             auditRecorder.record(orderId, "ORDER_ORCHESTRATED", "Happy path orchestration completed");
         } catch (BusinessException exception) {
-            handleFailure(orderId, exception);
+            if (exception.getErrorCode() == ErrorCode.SETTLEMENT_REQUEST_FAILED) {
+                orderWorkflowAccess.markFailed(orderId);
+                recordStep(orderId, OrchestrationStepType.SETTLEMENT, OrchestrationStepStatus.FAILED, exception.getMessage());
+                auditRecorder.record(orderId, "PAYMENT_CANCEL_REQUESTED", "Verify outcome before retry");
+                return exception;
+            }
+            if (exception.getErrorCode() == ErrorCode.PAYMENT_FAILED) {
+                handlePaymentFailure(orderId, exception);
+            } else if (exception.getErrorCode() == ErrorCode.NOTIFICATION_REQUEST_FAILED) {
+                handleNotificationFailure(orderId, exception);
+            } else {
+                throw exception;
+            }
         }
+        return null;
+    }
 
-        return getOrderFlow(orderId);
+    private void requireState(Long orderId, String expected) {
+        if (!expected.equals(orderWorkflowAccess.lockForOrchestration(orderId).status())) {
+            throw new IllegalStateException("Order changed while awaiting provider");
+        }
     }
 
     @Override
@@ -151,48 +185,35 @@ class CommerceOrchestrationService implements OrderFlowUseCase {
         return "ORDER-" + orderId + "-PAYMENT-APPROVE";
     }
 
-    private void handleFailure(Long orderId, BusinessException exception) {
-        if (exception.getErrorCode().name().startsWith("PAYMENT")) {
-            handlePaymentFailure(orderId, exception);
-            return;
-        }
-
-        if (exception.getErrorCode().name().startsWith("SETTLEMENT")) {
-            handleSettlementFailure(orderId, exception);
-            return;
-        }
-
-        if (exception.getErrorCode().name().startsWith("NOTIFICATION")) {
-            handleNotificationFailure(orderId, exception);
-        }
-    }
-
     private void handlePaymentFailure(Long orderId, BusinessException exception) {
         orderWorkflowAccess.markFailed(orderId);
         recordStep(orderId, OrchestrationStepType.PAYMENT, OrchestrationStepStatus.FAILED, exception.getMessage());
         auditRecorder.record(orderId, "PAYMENT_FAILED", exception.getMessage());
     }
 
-    private void handleSettlementFailure(Long orderId, BusinessException exception) {
-        orderWorkflowAccess.markFailed(orderId);
-        recordStep(orderId, OrchestrationStepType.SETTLEMENT, OrchestrationStepStatus.FAILED, exception.getMessage());
-        PaymentResponse compensationResult;
+    private void compensate(Long orderId, BusinessException settlementFailure) {
+        PaymentApplication.Completion cancellation;
         try {
-            compensationResult = paymentApplication.cancelLatestApprovedPayment(
-                    orderId, "Settlement failure compensation");
-        } catch (BusinessException cancellation) {
-            if (cancellation.getErrorCode() != ErrorCode.PAYMENT_FAILED) {
-                throw cancellation;
+            cancellation = paymentApplication.requestCancellation(orderId, "Settlement failure compensation");
+        } catch (BusinessException failure) {
+            if (failure.getErrorCode() != ErrorCode.PAYMENT_FAILED) {
+                throw failure;
             }
-            String message = "Verify cancellation with provider before retry";
-            recordStep(orderId, OrchestrationStepType.COMPENSATION, OrchestrationStepStatus.FAILED, message);
-            auditRecorder.record(orderId, "PAYMENT_CANCEL_REVIEW", message);
+            transactions.executeWithoutResult(tx -> {
+                String message = "Verify cancellation with provider before retry";
+                recordStep(orderId, OrchestrationStepType.COMPENSATION, OrchestrationStepStatus.FAILED, message);
+                auditRecorder.record(orderId, "PAYMENT_CANCEL_REVIEW", message);
+            });
             return;
         }
-        orderWorkflowAccess.markCancelled(orderId);
-        recordStep(orderId, OrchestrationStepType.COMPENSATION, OrchestrationStepStatus.SUCCESS,
-                "Payment cancelled after settlement failure: paymentId=" + compensationResult.paymentId());
-        auditRecorder.record(orderId, "SETTLEMENT_FAILED_COMPENSATED", exception.getMessage());
+        transactions.executeWithoutResult(tx -> {
+            requireState(orderId, "FAILED");
+            PaymentResponse result = cancellation.apply();
+            orderWorkflowAccess.markCancelled(orderId);
+            recordStep(orderId, OrchestrationStepType.COMPENSATION, OrchestrationStepStatus.SUCCESS,
+                    "Payment cancelled after settlement failure: paymentId=" + result.paymentId());
+            auditRecorder.record(orderId, "SETTLEMENT_FAILED_COMPENSATED", settlementFailure.getMessage());
+        });
     }
 
     private void handleNotificationFailure(Long orderId, BusinessException exception) {
