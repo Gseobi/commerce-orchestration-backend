@@ -1,0 +1,90 @@
+package io.github.gseobi.commerce.orchestration.shipping.service;
+
+import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
+import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
+import io.github.gseobi.commerce.orchestration.merchant.api.MerchantAccessApplication;
+import io.github.gseobi.commerce.orchestration.merchant.api.MerchantPermission;
+import io.github.gseobi.commerce.orchestration.shipping.api.ShipmentAddresses;
+import java.security.GeneralSecurityException;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
+
+@Service
+@RequiredArgsConstructor
+@Transactional(propagation = Propagation.NEVER)
+class ShipmentAddressService implements ShipmentAddresses {
+    private final MerchantAccessApplication access;
+    private final ObjectProvider<AddressCipher.Keys> keys;
+    private final TransactionOperations transactions;
+    private final JdbcTemplate jdbc;
+
+    @Override
+    public void store(Snapshot s, String actor, byte[] address) throws GeneralSecurityException {
+        transactions.executeWithoutResult(tx -> authorize(s, actor, false));
+        var envelope = cipher().seal(scope(s), address);
+        transactions.executeWithoutResult(tx -> {
+            authorize(s, actor, true);
+            jdbc.update("""
+                    insert into tenant_shipment_addresses
+                        (merchant_id, order_id, shipment_id, address_version, key_ref, nonce, ciphertext)
+                    values (?, ?, ?, ?, ?, ?, ?)
+                    """, s.merchantId(), s.orderId(), s.shipmentId(), s.version(),
+                    envelope.keyRef(), envelope.nonce(), envelope.ciphertext());
+            audit(s, actor, "STORED");
+        });
+    }
+
+    @Override
+    public byte[] open(Snapshot s, String actor) throws GeneralSecurityException {
+        var envelope = transactions.execute(tx -> {
+            authorize(s, actor, false);
+            var stored = jdbc.query("""
+                    select key_ref, nonce, ciphertext from tenant_shipment_addresses
+                    where merchant_id = ? and order_id = ? and shipment_id = ? and address_version = ?
+                    for share
+                    """, (rs, row) -> new AddressCipher.Envelope(rs.getObject(1, UUID.class),
+                    rs.getBytes(2), rs.getBytes(3)), s.merchantId(), s.orderId(), s.shipmentId(), s.version())
+                    .stream().findFirst().orElseThrow(() -> new BusinessException(ErrorCode.INVALID_ORDER_STATE));
+            audit(s, actor, "OPEN_REQUESTED");
+            return stored;
+        });
+        return cipher().open(scope(s), envelope);
+    }
+
+    private AddressCipher cipher() throws GeneralSecurityException {
+        var provider = keys.getIfAvailable();
+        if (provider == null) {
+            throw new GeneralSecurityException("Address key provider unavailable");
+        }
+        return new AddressCipher(provider);
+    }
+
+    private AddressCipher.Scope scope(Snapshot s) {
+        return new AddressCipher.Scope(s.merchantId(), s.shipmentId(), s.version());
+    }
+
+    private void authorize(Snapshot s, String actor, boolean writing) {
+        access.authorize(s.merchantId(), actor, MerchantPermission.WRITE);
+        var rows = jdbc.queryForList("""
+                select id from tenant_shipments
+                where merchant_id = ? and order_id = ? and id = ? and status = 'PREPARED'
+                """ + (writing ? " for update" : " for share"), Long.class, s.merchantId(), s.orderId(), s.shipmentId());
+        if (rows.isEmpty()) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE);
+        }
+    }
+
+    private void audit(Snapshot s, String actor, String action) {
+        jdbc.update("""
+                insert into tenant_shipment_address_audit
+                    (merchant_id, order_id, shipment_id, address_version, actor_id, action)
+                values (?, ?, ?, ?, ?, ?)
+                """, s.merchantId(), s.orderId(), s.shipmentId(), s.version(), actor, action);
+    }
+}
