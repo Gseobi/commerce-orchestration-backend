@@ -1,5 +1,6 @@
 package io.github.gseobi.commerce.orchestration.merchant.service;
 
+import io.github.gseobi.commerce.orchestration.merchant.ActorIdentifier;
 import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
 import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantAccessApplication;
@@ -22,8 +23,7 @@ class MerchantAccessService implements MerchantAccessApplication {
 
     @Override
     public MerchantAccessContext authorize(Long merchantId, String actorId, MerchantPermission permission) {
-        if (merchantId == null || merchantId <= 0 || actorId == null || actorId.isBlank()
-                || actorId.length() > 120 || !actorId.equals(actorId.trim()) || permission == null) {
+        if (merchantId == null || merchantId <= 0 || !ActorIdentifier.valid(actorId) || permission == null) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
         MerchantMembership membership = membershipRepository

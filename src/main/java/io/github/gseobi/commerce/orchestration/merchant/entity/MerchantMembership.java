@@ -1,5 +1,6 @@
 package io.github.gseobi.commerce.orchestration.merchant.entity;
 
+import io.github.gseobi.commerce.orchestration.merchant.ActorIdentifier;
 import io.github.gseobi.commerce.orchestration.common.BaseTimeEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -48,8 +49,7 @@ public class MerchantMembership extends BaseTimeEntity {
         if (merchantId == null || merchantId <= 0) {
             throw new IllegalArgumentException("양수 merchantId가 필요합니다.");
         }
-        if (actorId == null || actorId.isBlank() || actorId.length() > 120
-                || !actorId.equals(actorId.trim())) {
+        if (!ActorIdentifier.valid(actorId)) {
             throw new IllegalArgumentException("유효한 actorId가 필요합니다.");
         }
         this.merchantId = merchantId;
