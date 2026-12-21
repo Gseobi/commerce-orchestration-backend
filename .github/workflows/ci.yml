@@ -16,6 +16,10 @@ on:
       - 'docs/**/*.png'
       - 'docs/**/*.pdf'
       - 'docs/**/*.drawio'
+  # Verify the merged CI definition itself. Ordinary product and docs merges do not trigger a push run.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ci.yml']
   workflow_dispatch:
 
 concurrency:
@@ -40,15 +44,15 @@ jobs:
       - name: Select verification scope
         id: scope
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
             python3 scripts/ci_scope.py plan --full
           else
             python3 scripts/ci_scope.py plan
           fi
 
-      - name: Verify CI selection rules
+      - name: Verify CI selection and local probe tests
         if: steps.scope.outputs.mode != 'docs'
-        run: python3 -m unittest discover -s scripts -p test_ci_scope.py
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
       - name: Set up patched Temurin 21
         if: steps.scope.outputs.mode != 'docs'
