@@ -30,7 +30,7 @@
 | 영역 | 제공 범위 |
 |---|---|
 | [주문별 복구 정책](docs/productization/recovery-and-redispatch.md) | `GET·PUT /api/merchants/{merchantId}/recovery-policy`로 신규 주문의 정산 재시도 한도를 관리합니다. READ 권한으로 `GET /api/merchants/{merchantId}/orders/{orderId}/recovery-decisions`에서 판단 사유와 처리자를 확인합니다. |
-| [출고 준비와 배송지 보호](docs/productization/tenant-shipping-tracking-contract.md) | 내부 API로 출고 준비 상태를 조회하고 접수 전에 취소할 수 있습니다. 재출고는 환불 여부와 기존 접수 여부를 확인할 때까지 차단합니다. 운송사 연동 계약, AES-GCM 암호화 코드와 V38 저장 제약을 마련했습니다. 실제 주소 입력·저장과 운영 키 관리 서비스는 아직 연결하지 않았습니다. |
+| [출고 준비와 배송지 보호](docs/productization/tenant-shipping-tracking-contract.md) | 내부 API로 출고 준비 상태를 조회하고 접수 전에 취소할 수 있습니다. 재출고는 환불 여부와 기존 접수 여부를 확인할 때까지 차단합니다. 내부 서비스는 준비된 출고에 한해 암호문을 저장하고 복호화 전에 열람 요청을 기록합니다. 운송사 응답 유실 시 원래 요청으로 조회하는 모의 테스트를 제공합니다. 운영 키 관리 서비스와 실주소 입력 경로는 연결하지 않았습니다. |
 | 재고 발행 복구 | [재고 부족 발행 실패 목록과 재등록](docs/productization/tenant-stock-shortage.md#kafka-발행-실패-복구)을 가맹점 권한과 버전으로 제어합니다. |
 | 웹훅 수동 확인 | OIDC READ 권한으로 [REVIEW 목록](docs/productization/stock-webhook.md#수동-확인-목록)을 조회하고 WRITE 권한으로 확인을 기록합니다. |
 | 가맹점 API | OIDC로 스토어·주문 헤더·정산 DLQ를 조회하고 주문을 생성·결제 전 취소하거나 정산 DLQ를 재등록합니다. 조회는 READ, 변경은 WRITE membership을 확인합니다. [Membership 초대 수락](docs/productization/tenant-invitation-http-contract.md)은 OIDC로 확인된 수신자에게 열려 있습니다. |
@@ -286,6 +286,11 @@ callback flow 자체는 아직 구현하지 않았습니다.
 - 테넌트 소비자는 재시도 가능한 오류에 대해 1초 간격으로 두 번 더 시도합니다. JSON 처리 오류는 바로 격리합니다. `tenant_consumer_failures`에는 토픽·파티션·오프셋·오류 유형·기록 시각만 저장하므로 원문 확인은 브로커 보존 기간 안에 진행합니다.
 - 정산 발행, 재고 발행, 웹훅은 활성화한 작업별로 전용 스케줄러를 사용합니다. 웹훅은 한 주기에 해당 가맹점의 만료 건을 최대 20건까지 회수합니다.
 
+### 기존 결제의 중복 요청 처리
+
+주문을 선점하고 PAYMENT_PENDING을 커밋한 뒤 트랜잭션 밖에서 PG를 호출합니다. 처리 중 같은 주문을 다시 요청하면 현재 상태를 반환합니다.
+프로세스 종료로 결과가 남지 않았다면 [결제 대사 절차](docs/flows/payment-timeout-confirmation-flow.md)에 따라 외부 원장을 먼저 확인합니다.
+
 ### Compensation
 
 - settlement 실패:  
@@ -518,6 +523,7 @@ PAYMENT_PROVIDER_BASE_URL=http://localhost:8089 \
 
 DB 스키마는 Flyway migration을 기준으로 관리합니다.
 
+- [V40 배송지 열람 요청 감사](src/main/resources/db/migration/V40__shipment_address_audit.sql) · [V39 Kafka 소비 실패 검토](src/main/resources/db/migration/V39__consumer_failure_reviews.sql)
 - [V38 배송지 암호문](src/main/resources/db/migration/V38__shipment_address_envelopes.sql) — 출고 준비 상태와 가맹점·주문 소유 관계를 확인하고 동일 버전 덮어쓰기와 키 참조 재사용을 차단합니다.
 - [V37 Kafka 소비 실패 격리](src/main/resources/db/migration/V37__quarantine_kafka_consumer_failures.sql) · [V36 주문별 복구 정책](src/main/resources/db/migration/V36__snapshot_order_recovery_policy.sql)
 - 초기 스키마: [V1__init.sql](src/main/resources/db/migration/V1__init.sql)
