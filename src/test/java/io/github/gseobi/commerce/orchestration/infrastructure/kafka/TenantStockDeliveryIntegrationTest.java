@@ -1,6 +1,7 @@
 package io.github.gseobi.commerce.orchestration.infrastructure.kafka;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.gseobi.commerce.orchestration.catalog.api.TenantCatalogApplication;
 import io.github.gseobi.commerce.orchestration.integration.TestcontainersIntegrationSupport;
@@ -37,6 +38,41 @@ class TenantStockDeliveryIntegrationTest extends TestcontainersIntegrationSuppor
     @Autowired private TenantOrderCommands orders;
     @Autowired private TenantStockShortageListener listener;
     @Autowired private JdbcTemplate jdbc;
+
+    @Test
+    void reviewIsScopedToOneOffsetAndKeepsOriginalEvidence() {
+        String topic = "fixture-" + UUID.randomUUID();
+        jdbc.update("""
+                insert into tenant_consumer_failures(topic, partition_id, record_offset, failure_type)
+                values (?, 0, 1, 'Fixture'), (?, 1, 1, 'Fixture')
+                """, topic, topic);
+        String review = """
+                insert into tenant_consumer_failure_reviews
+                    (topic, partition_id, record_offset, outcome, evidence_ref)
+                values (?, 0, ?, ?, ?) on conflict do nothing
+                """;
+        var violation = org.springframework.dao.DataIntegrityViolationException.class;
+        assertThatThrownBy(() -> jdbc.update(review, topic, 2, "RECOVERED", UUID.randomUUID()))
+                .isInstanceOf(violation);
+        assertThatThrownBy(() -> jdbc.update(review, topic, 1, "UNKNOWN", UUID.randomUUID()))
+                .isInstanceOf(violation);
+        UUID evidence = UUID.randomUUID();
+        assertThat(jdbc.update(review, topic, 1, "ALREADY_APPLIED", evidence)).isOne();
+        assertThat(jdbc.update(review, topic, 1, "RECOVERED", UUID.randomUUID())).isZero();
+        assertThat(jdbc.queryForList("select partition_id from pending_consumer_failures where topic = ?",
+                Integer.class, topic)).containsExactly(1);
+        assertThat(jdbc.queryForObject("select count(*) from tenant_consumer_failures where topic = ?",
+                Long.class, topic)).isEqualTo(2L);
+        assertThat(jdbc.queryForObject("""
+                select reviewed_by = session_user and evidence_ref = ? from tenant_consumer_failure_reviews
+                where topic = ?
+                """, Boolean.class, evidence, topic)).isTrue();
+        assertThatThrownBy(() -> jdbc.update("delete from tenant_consumer_failure_reviews where topic = ?", topic))
+                .isInstanceOf(violation);
+        assertThatThrownBy(() -> jdbc.update("""
+                update tenant_consumer_failure_reviews set outcome = 'RECOVERED' where topic = ?
+                """, topic)).isInstanceOf(violation);
+    }
 
     @Test
     void deliversThroughKafkaAndDeduplicatesReplayAgainstImmutableHistory(

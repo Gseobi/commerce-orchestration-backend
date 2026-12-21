@@ -166,3 +166,26 @@ where status in ('READY', 'RETRY_WAIT')
   and next_attempt_at <= now()
 order by next_attempt_at asc, id asc;
 ```
+
+## Kafka 소비 실패 검토 (V39)
+
+[미처리 목록](consumer-failures.sql)은 오래된 50건을 보여 준다. 토픽별 소비 그룹 하나를 전제한다.
+가맹점 소유자를 원문 없이 확정할 수 없으므로 운영 DB 전용이며 가맹점 API에는 노출하지 않는다.
+운영 전 조회 권한과 검토 INSERT 권한을 분리하고 개인별 DB 로그인으로 접속한다.
+공유 계정으로는 실제 검토자를 구분할 수 없다. 마이그레이션은 운영 계정이나 권한을 생성하지 않는다.
+
+1. 브로커 보존 기간 내에 원본 위치와 이벤트 식별자를 확인하고 대상 가맹점의 처리 원장과 대조한다.
+2. 이미 반영된 경우 ALREADY_APPLIED, 별도 복구 후 결과까지 확인한 경우 RECOVERED를 선택한다.
+   원문 만료 등으로 판단이 어려우면 미처리 상태로 두고 대사를 요청한다.
+3. 근거 문서의 UUID를 준비하고 아래 바인딩 예시로 한 건만 기록한다.
+   결과가 0행이면 다른 검토자의 기록을 먼저 확인한다. 이 작업은 재발행하거나 오프셋을 바꾸지 않는다.
+
+```sql
+insert into tenant_consumer_failure_reviews
+    (topic, partition_id, record_offset, outcome, evidence_ref)
+values ($1, $2, $3, $4, $5)
+on conflict do nothing
+returning reviewed_by, reviewed_at;
+```
+
+원본 실패 기록은 유지한다. 토픽 재생성 또는 소비 그룹 확장 전에는 기존 좌표의 재사용을 방지할 식별 체계가 필요하다.
