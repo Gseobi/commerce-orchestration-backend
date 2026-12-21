@@ -1,21 +1,21 @@
 # Project Status / 현재 구현 기준선
 
-- 구현 기준: V36 판매 조건 버전·주문별 복구 판단 감사·재출고 사전 점검. 공개 HTTP 범위는 OpenAPI를 따릅니다.
+- 기준은 [#115 병합본](productization/saas-progress.md)과 #116~118의 후속 변경입니다. 전체 회귀 결과와 PR별 검증은 구분합니다. 공개 HTTP 범위는 OpenAPI를 따릅니다.
 - 제품화 단계: `P0 In Progress`. 실서비스 출시 완료가 아닙니다.
 
 ## Implemented / 구현된 범위
 
 | 영역 | 현재 구현 | 아직 없는 범위 |
 |---|---|---|
-| 주문 이후 흐름 | payment/settlement/notification/outbox 상태 전이, 보상, retry/dead-letter, admin recovery | 실제 PG 환불·callback·confirmation |
+| 주문 이후 흐름 | 기존 주문 선점, 승인·취소 호출의 트랜잭션 분리, 결과 확인과 보상 감사 | 실제 PG 환불·callback·confirmation |
 | Merchant foundation | merchant/store, timezone, 수동 검토 기본값과 V36 주문별 정책 버전·판단 감사 | 영업 시간·휴일·사업자별 자동 복구 정책 |
 | Membership | V8, VIEWER READ / OPERATOR READ·WRITE, revoke/정지 차단, V18 내부 OPERATOR 초기 등록·회수·감사 | 가입·초대·공개 membership 관리 API |
 | OIDC security | RS256, 고정 JWKS, issuer/audience/claim/typ 검증, canonical actorId | 실제 IdP 연결, 로그인 UI/client, 즉시 token revoke |
 | Tenant boundary | 스토어·주문 상세·정산 DLQ 조회, V9 owner/LEGACY guard, 내부 주문 조회·생성·결제 전 취소 및 V10 스토어 snapshot | 운영 수신처 전송 검증, 정산 지급 및 SaaS HTTP 전파 |
 | 가맹점 정산 요청 | 승인·감사·outbox 원자 저장, Kafka 발행, `REQUESTED` 멱등 기록, relay lease 회수, DLQ 조회·재등록 HTTP, 운영자 권한 확인 및 성공 감사, V13 알림 intent | 지급·대사 |
 | 가맹점 알림·credential | V14 전용 worker, V15 수신처 참조, V16 provider credential 참조, V17 발송 대상 고정·활성 재확인 | 정산 발송 채널·수신처 주소 해석, 비밀 저장소 연동 |
-| 운영 | Micrometer counter, structured log, audit, SQL/runbook, Testcontainers | dashboard/alert rule, legacy outbox 및 알림의 stale PROCESSING 자동 회수 |
-| 배송 | 결제 확정 주문의 전량 출고 준비·취소와 재출고 사전 점검 | 배송지 저장·송장·운송사 추적 |
+| 운영 | 스케줄러 점유 시간, 기존 Outbox 만료 격리, V39 소비 실패 검토 이력 | 경보·대시보드, 실제 부하와 복원 시간 검증 |
+| 배송 | 출고 준비·취소와 재출고 점검, V40 내부 주소 암호문 저장 및 열람 요청 감사, 모의 운송사 대조 | 운영 KMS·송장·실제 운송사 추적 |
 | 상품·재고 | OIDC 판매 조건 조회·버전 조건부 수정, 내부 상품/SKU·옵션 조합·주문 라인 가격 snapshot, V26 예약·확정·해제·이동 이력, OIDC 임계치·이력·발행 복구, Kafka 수신과 웹훅 | 상품 등록/라인 주문/재고 보정 HTTP, 운영 수신처 검증, 비용/SLO 검증 |
 
 `Verified`는 해당 테스트 시나리오가 통과했다는 의미입니다. 실제 provider 운영,
