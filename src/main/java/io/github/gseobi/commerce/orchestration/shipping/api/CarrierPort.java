@@ -51,6 +51,11 @@ public interface CarrierPort {
     }
 
     RegistrationResult register(Registration command);
+    /** Read only. Adapters without request-key lookup must never fall back to register(). */
+    default RegistrationResult lookupRegistration(Registration original) {
+        return new RegistrationResult(Outcome.UNKNOWN, null);
+    }
+
     Outcome cancel(Cancellation command);
     Status queryStatus(Booking booking);
 }
