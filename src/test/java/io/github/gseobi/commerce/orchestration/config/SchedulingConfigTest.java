@@ -28,7 +28,8 @@ class SchedulingConfigTest {
         var scheduler = new MeasuredScheduler("maintenance-");
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
-        try (var registry = new SimpleMeterRegistry()) {
+        var registry = new SimpleMeterRegistry();
+        try {
             scheduler.bindTo(registry);
             scheduler.initialize();
             var busy = registry.get("commerce.scheduler.busy").tag("pool", "maintenance").functionCounter();
@@ -51,6 +52,7 @@ class SchedulingConfigTest {
         } finally {
             release.countDown();
             scheduler.destroy();
+            registry.close();
         }
     }
 }
