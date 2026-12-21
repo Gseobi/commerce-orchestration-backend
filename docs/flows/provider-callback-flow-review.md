@@ -18,8 +18,8 @@
 
 - `CommerceOrchestrationService`는 주문 이후 payment, settlement, notification, outbox 흐름을 조율합니다.
 - `CommerceOrchestrationService#paymentRequestId`는 `"ORDER-" + orderId + "-PAYMENT-APPROVE"` 형식의 deterministic key를 생성합니다.
-- `PaymentApplication#approve`와 `PaymentService#approve`는 `paymentRequestId`를 인자로 받습니다.
-- `PaymentService#approve`는 `PaymentRepository#findByPaymentRequestId`로 기존 payment를 먼저 조회해 같은 approve replay에서 provider approve를 다시 호출하지 않습니다.
+- `PaymentApplication#requestApproval`와 `PaymentService#requestApproval`는 `paymentRequestId`를 인자로 받습니다.
+- `PaymentService#requestApproval`는 `PaymentRepository#findByPaymentRequestId`로 기존 payment를 먼저 조회해 같은 approve replay에서 provider approve를 다시 호출하지 않습니다.
 - `PaymentProviderClient`는 현재 `approve`, `cancel` 계약만 제공합니다.
 - `MockPaymentProviderClient`와 `ExternalPaymentProviderClient`가 `PaymentProviderClient`를 구현합니다.
 - `ExternalPaymentProviderClient`는 WebClient 기반 approve/cancel adapter이며, provider 응답 status를 `PaymentStatus`로 매핑합니다.
@@ -27,7 +27,7 @@
 - `Payment`에는 `paymentRequestId`, `providerReference`, `providerTransactionId`, `version` 필드가 있습니다.
 - `PaymentRepository#findByProviderTransactionId`는 provider callback/idempotency 확장을 위한 조회 포트입니다.
 - payment 실패는 `CommerceOrchestrationService#handlePaymentFailure`에서 order 실패, orchestration step, audit 기록으로 이어집니다.
-- settlement 실패는 `PaymentService#cancelLatestApprovedPayment`를 통한 payment cancel compensation으로 연결됩니다.
+- settlement 실패는 `PaymentService#requestCancellation`를 통한 payment cancel compensation으로 연결됩니다.
 
 현재 구현하지 않은 범위는 아래와 같습니다.
 

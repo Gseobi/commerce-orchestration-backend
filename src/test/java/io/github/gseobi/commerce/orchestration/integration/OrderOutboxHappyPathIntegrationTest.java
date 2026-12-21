@@ -1,6 +1,17 @@
 package io.github.gseobi.commerce.orchestration.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
+import static org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive;
+
+import io.github.gseobi.commerce.orchestration.payment.client.PaymentProviderClient;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import io.github.gseobi.commerce.orchestration.order.api.OrderFacade;
 import io.github.gseobi.commerce.orchestration.order.api.OrderFlowResponse;
@@ -28,6 +39,59 @@ class OrderOutboxHappyPathIntegrationTest extends TestcontainersIntegrationSuppo
 
     @Autowired
     private OutboxPublisherService outboxPublisherService;
+
+    @MockitoSpyBean
+    private PaymentProviderClient provider;
+
+    @Test
+    void duplicateSeesCommittedClaimWhileApprovalIsBlocked() throws Exception {
+        Long id = orderFacade.createOrder(new CreateOrderRequest(
+                "duplicate", BigDecimal.TEN, "KRW", "concurrent")).orderId();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(call -> {
+            assertThat(isActualTransactionActive()).isFalse();
+            entered.countDown();
+            assertThat(release.await(20, TimeUnit.SECONDS)).isTrue();
+            return call.callRealMethod();
+        }).when(provider).approve(eq(id), any(), any());
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var first = workers.submit(() -> orderFacade.orchestrate(id));
+            try {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                var second = workers.submit(() -> orderFacade.orchestrate(id));
+                assertThat(second.get(5, TimeUnit.SECONDS).orderStatus()).isEqualTo("PAYMENT_PENDING");
+            } finally {
+                release.countDown();
+            }
+            assertThat(first.get(10, TimeUnit.SECONDS).orderStatus()).isEqualTo("COMPLETED");
+        }
+        verify(provider).approve(eq(id), any(), any());
+        assertThat(orderFacade.getOrderFlow(id).outboxEvents()).hasSize(2);
+    }
+
+    @Test
+    void compensatingProviderCallRunsOutsideTransaction() {
+        Long id = orderFacade.createOrder(new CreateOrderRequest(
+                "compensation", BigDecimal.TEN, "KRW", "FAIL_SETTLEMENT")).orderId();
+        doAnswer(call -> {
+            assertThat(isActualTransactionActive()).isFalse();
+            return call.callRealMethod();
+        }).when(provider).cancel(eq(id), any());
+        assertThat(orderFacade.orchestrate(id).orderStatus()).isEqualTo("CANCELLED");
+        verify(provider).cancel(eq(id), any());
+    }
+
+    @Test
+    void lostApprovalResponseIsNotRetriedOnReplay() {
+        Long id = orderFacade.createOrder(new CreateOrderRequest(
+                "ambiguous", BigDecimal.TEN, "KRW", "lost-response")).orderId();
+        doAnswer(call -> { throw new IllegalStateException("fixture"); })
+                .when(provider).approve(eq(id), any(), any());
+        assertThat(orderFacade.orchestrate(id).orderStatus()).isEqualTo("FAILED");
+        assertThat(orderFacade.orchestrate(id).outboxEvents()).isEmpty();
+        verify(provider).approve(eq(id), any(), any());
+    }
 
     @Test
     void orchestrate_happyPath_publishesOutboxEventsToKafka() {

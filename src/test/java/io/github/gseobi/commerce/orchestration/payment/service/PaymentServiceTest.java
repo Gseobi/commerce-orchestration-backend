@@ -50,12 +50,12 @@ class PaymentServiceTest {
                 .thenReturn(new PaymentProviderResult(PaymentStatus.APPROVED, "MOCK-APPROVED", "approved"));
         when(paymentRepository.save(ArgumentMatchers.any(Payment.class))).thenReturn(payment);
 
-        PaymentResponse response = paymentService.approve(
+        PaymentResponse response = paymentService.requestApproval(
                 PAYMENT_REQUEST_ID,
                 order.getId(),
                 order.getTotalAmount(),
                 order.getDescription()
-        );
+        ).apply();
 
         assertThat(response.status()).isEqualTo("APPROVED");
         assertThat(response.providerReference()).isEqualTo("MOCK-APPROVED");
@@ -71,12 +71,12 @@ class PaymentServiceTest {
                 .thenReturn(new PaymentProviderResult(PaymentStatus.FAILED, "MOCK-FAILED", "failed"));
         when(paymentRepository.save(ArgumentMatchers.any(Payment.class))).thenReturn(payment);
 
-        assertThatThrownBy(() -> paymentService.approve(
+        assertThatThrownBy(() -> paymentService.requestApproval(
                 PAYMENT_REQUEST_ID,
                 order.getId(),
                 order.getTotalAmount(),
                 order.getDescription()
-        ))
+        ).apply())
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("failed");
     }
@@ -109,12 +109,12 @@ class PaymentServiceTest {
                 ));
         when(paymentRepository.save(ArgumentMatchers.any(Payment.class))).thenReturn(payment);
 
-        assertThatThrownBy(() -> paymentService.approve(
+        assertThatThrownBy(() -> paymentService.requestApproval(
                 PAYMENT_REQUEST_ID,
                 order.getId(),
                 order.getTotalAmount(),
                 order.getDescription()
-        ))
+        ).apply())
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Mock payment result unknown after timeout");
 
@@ -141,18 +141,18 @@ class PaymentServiceTest {
                 .thenReturn(new PaymentProviderResult(PaymentStatus.APPROVED, "MOCK-APPROVED", "approved"));
         when(paymentRepository.save(ArgumentMatchers.any(Payment.class))).thenReturn(payment);
 
-        PaymentResponse firstResponse = paymentService.approve(
+        PaymentResponse firstResponse = paymentService.requestApproval(
                 PAYMENT_REQUEST_ID,
                 1L,
                 order.getTotalAmount(),
                 order.getDescription()
-        );
-        PaymentResponse secondResponse = paymentService.approve(
+        ).apply();
+        PaymentResponse secondResponse = paymentService.requestApproval(
                 PAYMENT_REQUEST_ID,
                 1L,
                 order.getTotalAmount(),
                 order.getDescription()
-        );
+        ).apply();
 
         assertThat(firstResponse.status()).isEqualTo("APPROVED");
         assertThat(secondResponse.status()).isEqualTo("APPROVED");
@@ -180,12 +180,12 @@ class PaymentServiceTest {
 
         when(paymentRepository.findByPaymentRequestId(PAYMENT_REQUEST_ID)).thenReturn(Optional.of(payment));
 
-        PaymentResponse response = paymentService.approve(
+        PaymentResponse response = paymentService.requestApproval(
                 PAYMENT_REQUEST_ID,
                 1L,
                 order.getTotalAmount(),
                 order.getDescription()
-        );
+        ).apply();
 
         assertThat(response.status()).isEqualTo("CONFIRMATION_REQUIRED");
         verify(paymentProviderClient, times(0)).approve(1L, order.getTotalAmount(), order.getDescription());
@@ -213,13 +213,13 @@ class PaymentServiceTest {
                 .thenThrow(new IllegalStateException("timeout"))
                 .thenReturn(new PaymentProviderResult(PaymentStatus.CANCELLED, "confirmed", "done"));
         for (int attempt = 0; attempt < 3; attempt++) {
-            assertThatThrownBy(() -> paymentService.cancelLatestApprovedPayment(1L, "reason"))
+            assertThatThrownBy(() -> paymentService.requestCancellation(1L, "reason").apply())
                     .isInstanceOf(BusinessException.class);
             assertThat(payment.getStatus()).isEqualTo(PaymentStatus.APPROVED);
             assertThat(payment.getProviderReference()).isEqualTo("original");
         }
-        assertThat(paymentService.cancelLatestApprovedPayment(1L, "reason").status()).isEqualTo("CANCELLED");
-        assertThat(paymentService.cancelLatestApprovedPayment(1L, "reason").providerReference()).isEqualTo("confirmed");
+        assertThat(paymentService.requestCancellation(1L, "reason").apply().status()).isEqualTo("CANCELLED");
+        assertThat(paymentService.requestCancellation(1L, "reason").apply().providerReference()).isEqualTo("confirmed");
         verify(paymentProviderClient, times(4)).cancel(1L, "reason");
     }
 
@@ -227,7 +227,7 @@ class PaymentServiceTest {
     void unconfirmedPaymentCannotBeCancelled() {
         var payment = new Payment(1L, PaymentStatus.CONFIRMATION_REQUIRED, BigDecimal.TEN, "unknown");
         when(paymentRepository.findTopByOrderIdOrderByIdDesc(1L)).thenReturn(payment);
-        assertThatThrownBy(() -> paymentService.cancelLatestApprovedPayment(1L, "reason"))
+        assertThatThrownBy(() -> paymentService.requestCancellation(1L, "reason").apply())
                 .isInstanceOf(BusinessException.class);
         org.mockito.Mockito.verifyNoInteractions(paymentProviderClient);
     }
