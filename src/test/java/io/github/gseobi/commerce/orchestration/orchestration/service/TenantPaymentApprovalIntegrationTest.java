@@ -27,6 +27,9 @@ import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApproval
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
 import io.github.gseobi.commerce.orchestration.settlement.api.TenantSettlementRequests;
 import io.github.gseobi.commerce.orchestration.shipping.api.ShipmentPreparation;
+import io.github.gseobi.commerce.orchestration.shipping.api.ShipmentAddresses;
+import io.github.gseobi.commerce.orchestration.shipping.service.SyntheticAddressKeys;
+import org.springframework.context.annotation.Import;
 import io.github.gseobi.commerce.orchestration.merchant.entity.MerchantMembership;
 import io.github.gseobi.commerce.orchestration.merchant.entity.MembershipRole;
 import io.github.gseobi.commerce.orchestration.merchant.repository.MerchantMembershipRepository;
@@ -49,6 +52,7 @@ import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+@Import(SyntheticAddressKeys.class)
 @Tag("integration")
 @ActiveProfiles("integration-test")
 @SpringBootTest(properties = "app.tenant-settlement.enabled=true")
@@ -213,6 +217,38 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
                 .isInstanceOf(IllegalTransactionStateException.class);
         verifyNoInteractions(verifier);
         assertPending(payment);
+    }
+
+    @Test
+    void encryptsScopedAddressAndAuditsBeforeDisclosure(@Autowired ShipmentAddresses addresses,
+            @Autowired ShipmentPreparation shipping, @Autowired MerchantMembershipRepository memberships) throws Exception {
+        var payment = preparedLine().payment();
+        long merchant = payment.merchant();
+        memberships.saveAndFlush(new MerchantMembership(merchant, "operator", MembershipRole.OPERATOR));
+        memberships.saveAndFlush(new MerchantMembership(merchant, "viewer", MembershipRole.VIEWER));
+        when(verifier.verify(any())).thenAnswer(invocation ->
+                Optional.of(new Evidence(invocation.getArgument(0), "fixture-encrypted")));
+        confirm(payment);
+        long shipment = shipping.prepare(merchant, "operator", payment.order(), UUID.randomUUID()).shipmentId();
+        var scope = new ShipmentAddresses.Snapshot(merchant, payment.order(), shipment, 1);
+        byte[] address = "synthetic fixture".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        addresses.store(scope, "operator", address);
+        assertThat(jdbc.queryForObject("select ciphertext from tenant_shipment_addresses where shipment_id = ?",
+                byte[].class, shipment)).hasSize(address.length + 16);
+        assertThatThrownBy(() -> addresses.open(scope, "viewer")).isInstanceOf(BusinessException.class);
+        assertThat(addresses.open(scope, "operator")).isEqualTo(address);
+        jdbc.execute("alter table tenant_shipment_address_audit add constraint reject_open check (false) not valid");
+        try {
+            assertThatThrownBy(() -> addresses.open(scope, "operator"))
+                    .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        } finally {
+            jdbc.execute("alter table tenant_shipment_address_audit drop constraint reject_open");
+        }
+        assertThat(shipping.cancel(merchant, "operator", shipment, UUID.randomUUID())).isTrue();
+        assertThatThrownBy(() -> addresses.open(scope, "operator")).isInstanceOf(BusinessException.class);
+        assertThat(jdbc.queryForList("""
+                select action from tenant_shipment_address_audit where shipment_id = ? order by id
+                """, String.class, shipment)).containsExactly("STORED", "OPEN_REQUESTED");
     }
 
     @Test

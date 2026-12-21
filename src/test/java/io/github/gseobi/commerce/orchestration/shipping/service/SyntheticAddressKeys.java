@@ -1,0 +1,37 @@
+package io.github.gseobi.commerce.orchestration.shipping.service;
+
+import java.security.GeneralSecurityException;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+public final class SyntheticAddressKeys implements AddressCipher.Keys {
+    private record Key(AddressCipher.Scope scope, UUID reference) {}
+    private final ConcurrentHashMap<Key, SecretKey> keys = new ConcurrentHashMap<>();
+
+    @Override
+    public UUID allocate(AddressCipher.Scope scope) throws GeneralSecurityException {
+        requireNoTransaction();
+        var ref = UUID.randomUUID();
+        keys.put(new Key(scope, ref), KeyGenerator.getInstance("AES").generateKey());
+        return ref;
+    }
+
+    @Override
+    public SecretKey resolve(AddressCipher.Scope scope, UUID reference) throws GeneralSecurityException {
+        requireNoTransaction();
+        var key = keys.get(new Key(scope, reference));
+        if (key == null) {
+            throw new GeneralSecurityException("Missing test key");
+        }
+        return key;
+    }
+
+    private void requireNoTransaction() {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new AssertionError("Key operation inside transaction");
+        }
+    }
+}
