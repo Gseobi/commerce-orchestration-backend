@@ -202,4 +202,33 @@ class PaymentServiceTest {
 
         assertThat(statuses).containsExactly("FAILED", "APPROVED");
     }
+
+    @Test
+    void onlyExplicitCancellationChangesPaymentAndReplayDoesNotCallProvider() {
+        var payment = new Payment(1L, PaymentStatus.APPROVED, BigDecimal.TEN, "original");
+        when(paymentRepository.findTopByOrderIdOrderByIdDesc(1L)).thenReturn(payment);
+        when(paymentProviderClient.cancel(1L, "reason"))
+                .thenReturn(new PaymentProviderResult(PaymentStatus.FAILED, "failed", "failed"))
+                .thenReturn(null)
+                .thenThrow(new IllegalStateException("timeout"))
+                .thenReturn(new PaymentProviderResult(PaymentStatus.CANCELLED, "confirmed", "done"));
+        for (int attempt = 0; attempt < 3; attempt++) {
+            assertThatThrownBy(() -> paymentService.cancelLatestApprovedPayment(1L, "reason"))
+                    .isInstanceOf(BusinessException.class);
+            assertThat(payment.getStatus()).isEqualTo(PaymentStatus.APPROVED);
+            assertThat(payment.getProviderReference()).isEqualTo("original");
+        }
+        assertThat(paymentService.cancelLatestApprovedPayment(1L, "reason").status()).isEqualTo("CANCELLED");
+        assertThat(paymentService.cancelLatestApprovedPayment(1L, "reason").providerReference()).isEqualTo("confirmed");
+        verify(paymentProviderClient, times(4)).cancel(1L, "reason");
+    }
+
+    @Test
+    void unconfirmedPaymentCannotBeCancelled() {
+        var payment = new Payment(1L, PaymentStatus.CONFIRMATION_REQUIRED, BigDecimal.TEN, "unknown");
+        when(paymentRepository.findTopByOrderIdOrderByIdDesc(1L)).thenReturn(payment);
+        assertThatThrownBy(() -> paymentService.cancelLatestApprovedPayment(1L, "reason"))
+                .isInstanceOf(BusinessException.class);
+        org.mockito.Mockito.verifyNoInteractions(paymentProviderClient);
+    }
 }

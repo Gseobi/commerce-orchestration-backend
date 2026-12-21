@@ -13,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.gseobi.commerce.orchestration.payment.client.PaymentProviderClient;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +38,9 @@ class OrderFlowIntegrationTest {
 
     @Autowired
     private WebApplicationContext context;
+
+    @MockitoSpyBean
+    private PaymentProviderClient provider;
 
     private MockMvc mockMvc;
 
@@ -111,6 +116,18 @@ class OrderFlowIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.orderStatus", is("COMPLETED")))
                 .andExpect(jsonPath("$.data.outboxEvents", hasSize(2)));
+    }
+
+    @Test
+    void settlementFailureWithoutCancellationConfirmationRequiresReview() throws Exception {
+        Long orderId = createOrder("FAIL_SETTLEMENT");
+        org.mockito.Mockito.doReturn(null).when(provider).cancel(orderId, "Settlement failure compensation");
+        mockMvc.perform(post("/api/orders/{orderId}/orchestrate", orderId)
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.orderStatus", is("FAILED")))
+                .andExpect(jsonPath("$.data.steps[4].stepType", is("COMPENSATION")))
+                .andExpect(jsonPath("$.data.steps[4].status", is("FAILED")));
     }
 
     @Test

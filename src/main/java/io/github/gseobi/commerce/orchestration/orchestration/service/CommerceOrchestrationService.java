@@ -2,6 +2,7 @@ package io.github.gseobi.commerce.orchestration.orchestration.service;
 
 import io.github.gseobi.commerce.orchestration.audit.api.AuditRecorder;
 import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
+import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
 import io.github.gseobi.commerce.orchestration.notification.api.NotificationApplication;
 import io.github.gseobi.commerce.orchestration.notification.api.NotificationFailureView;
 import io.github.gseobi.commerce.orchestration.orchestration.entity.OrchestrationStep;
@@ -73,6 +74,9 @@ class CommerceOrchestrationService implements OrderFlowUseCase {
                     order.totalAmount(),
                     order.description()
             );
+            if (!"APPROVED".equals(paymentResponse.status())) {
+                throw new BusinessException(ErrorCode.PAYMENT_FAILED, "Payment approval not confirmed");
+            }
             orderWorkflowAccess.markPaid(orderId);
             recordStep(orderId, OrchestrationStepType.PAYMENT, OrchestrationStepStatus.SUCCESS,
                     "Payment approved: paymentId=" + paymentResponse.paymentId());
@@ -172,10 +176,19 @@ class CommerceOrchestrationService implements OrderFlowUseCase {
     private void handleSettlementFailure(Long orderId, BusinessException exception) {
         orderWorkflowAccess.markFailed(orderId);
         recordStep(orderId, OrchestrationStepType.SETTLEMENT, OrchestrationStepStatus.FAILED, exception.getMessage());
-        PaymentResponse compensationResult = paymentApplication.cancelLatestApprovedPayment(
-                orderId,
-                "Settlement failure compensation"
-        );
+        PaymentResponse compensationResult;
+        try {
+            compensationResult = paymentApplication.cancelLatestApprovedPayment(
+                    orderId, "Settlement failure compensation");
+        } catch (BusinessException cancellation) {
+            if (cancellation.getErrorCode() != ErrorCode.PAYMENT_FAILED) {
+                throw cancellation;
+            }
+            String message = "Verify cancellation with provider before retry";
+            recordStep(orderId, OrchestrationStepType.COMPENSATION, OrchestrationStepStatus.FAILED, message);
+            auditRecorder.record(orderId, "PAYMENT_CANCEL_REVIEW", message);
+            return;
+        }
         orderWorkflowAccess.markCancelled(orderId);
         recordStep(orderId, OrchestrationStepType.COMPENSATION, OrchestrationStepStatus.SUCCESS,
                 "Payment cancelled after settlement failure: paymentId=" + compensationResult.paymentId());

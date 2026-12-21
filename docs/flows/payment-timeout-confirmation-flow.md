@@ -218,3 +218,11 @@ Status: Design Note / Future Scope
 - provider callback flow와 confirmation flow의 충돌 해결 정책 설계
 - 구현 후 `docs/openapi/openapi.yaml`에 실제 Controller endpoint만 추가
 - 구현 후 `docs/verification-matrix.md`, `docs/test-report.md`, `docs/openapi/README.md` 갱신
+
+## 정산 실패 후 기존 결제 취소
+
+기존 주문 흐름은 승인 재조회 결과가 APPROVED일 때만 정산으로 넘어간다.
+정산 실패 시 취소 결과가 CANCELLED로 확인되어야 주문 취소와 보상 성공을 기록한다.
+빈 응답·통신 예외·미확정 결과에서는 마지막 승인 기록을 유지하고 주문과 보상 단계를 FAILED로 남긴다.
+운영자는 PAYMENT_CANCEL_REVIEW 감사를 확인하고 PG 원장과 대조한다. 자동 재취소는 실행하지 않는다.
+이미 취소된 결과를 순차 재조회하면 외부 호출을 생략한다. 동시 요청 선점과 외부 호출의 트랜잭션 분리는 후속 범위다.
