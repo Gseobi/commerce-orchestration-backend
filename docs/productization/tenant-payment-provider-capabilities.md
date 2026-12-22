@@ -17,8 +17,7 @@
 - 결과에 있는 UUID는 조회 시점의 불투명 참조입니다. 호출자가 신뢰된 가맹점 범위를
   확정해야 하며, 이 결과는 외부 계정 확인이나 실제 호출 승인을 대신하지 않습니다.
 
-구현 범위는 능력 등록과 내부 참조 조회입니다. 실제 secret 조회, provider 호출,
-승인 의도 저장·상태 전이, callback HTTP, DB 변경은 후속 작업입니다.
+[계약형 PG 어댑터](contract-payment-adapters.md)를 명시적으로 켜면 운영 환경에서 두 제공자의 승인 요청 바인딩과 조회를 지원합니다. 승인 전송은 토스만 지원합니다.
 
 ```bash
 ./gradlew test --tests '*TenantPaymentProviderBindingServiceTest'
