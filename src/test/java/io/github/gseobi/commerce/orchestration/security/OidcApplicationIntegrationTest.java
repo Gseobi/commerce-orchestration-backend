@@ -779,6 +779,49 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
     }
 
     @Test
+    void financialStatusIsReadOnlyTenantScopedAndRedacted() throws Exception {
+        var shop = store("FIRST");
+        var other = store("OTHER");
+        member(shop, "actor-1", MembershipRole.VIEWER);
+        long orderId = tenantOrder(shop);
+        long foreign = tenantOrder(other);
+        String token = "Bearer " + FIXTURE.token();
+        String reservations = "/reservations";
+        mvc.perform(get(orderPath(shop, orderId) + reservations).header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        mvc.perform(get(orderPath(shop, foreign) + reservations).header("Authorization", token))
+                .andExpect(status().isNotFound());
+        String suffix = "/financial-status";
+        String url = orderPath(shop, orderId) + suffix;
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(get(orderPath(other, foreign) + suffix).header("Authorization", token))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(orderPath(shop, foreign) + suffix).header("Authorization", token))
+                .andExpect(status().isNotFound());
+        mvc.perform(post(url).header("Authorization", token)).andExpect(status().isForbidden());
+        mvc.perform(get(url).header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.orderId").value(Long.toString(orderId)))
+                .andExpect(jsonPath("$.data.orderStatus").value("CREATED"))
+                .andExpect(jsonPath("$.data.paymentStatus").doesNotExist())
+                .andExpect(jsonPath("$.data.settlementStatus").doesNotExist());
+        jdbc.update("""
+                insert into payments (merchant_id, order_id, ownership_mode, amount, status, created_at, updated_at)
+                values (?, ?, 'TENANT', 10, 'READY', current_timestamp, current_timestamp)
+                """, shop.merchantId(), orderId);
+        jdbc.update("""
+                insert into settlements (merchant_id, order_id, ownership_mode, status, created_at, updated_at)
+                values (?, ?, 'TENANT', 'REQUESTED', current_timestamp, current_timestamp)
+                """, shop.merchantId(), orderId);
+        mvc.perform(get(url).header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(jsonPath("$.data", org.hamcrest.Matchers.aMapWithSize(4)))
+                .andExpect(jsonPath("$.data.paymentStatus").value("READY"))
+                .andExpect(jsonPath("$.data.settlementStatus").value("REQUESTED"));
+    }
+
+    @Test
     void merchantOrderDetailUsesReadMembershipAndHidesForeignOrLegacyOrders() throws Exception {
         StoreView first = store("FIRST");
         StoreView second = store("SECOND");

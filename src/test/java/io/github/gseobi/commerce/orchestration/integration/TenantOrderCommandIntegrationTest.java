@@ -7,6 +7,7 @@ import io.github.gseobi.commerce.orchestration.catalog.api.TenantCatalogApplicat
 import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
 import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
 import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockBalances;
+import io.github.gseobi.commerce.orchestration.inventory.api.ReservationQuery;
 import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockBalances.StockBalance;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantApplication;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantRegistrationCommand;
@@ -52,6 +53,7 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
     @Autowired private TenantOrderPaymentClaim paymentClaim;
     @Autowired private TenantCatalogApplication catalog;
     @Autowired private TenantStockBalances stock;
+    @Autowired private ReservationQuery reservations;
     @Autowired private TenantOrderWriteRepository orderWrites;
     @Autowired private MerchantApplication merchants;
     @Autowired private OrderRepository legacyOrders;
@@ -331,8 +333,13 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
         assertThat(commands.createLineOrder(merchant, key, command).order().status()).isEqualTo("CREATED");
         jdbc.update("update stores set status = 'INACTIVE' where id = ?", store);
 
+        assertThat(reservations.find(merchant, orderId)).containsExactly(
+                new ReservationQuery.Item(Long.toString(store), Long.toString(sku), 2, "RESERVED"));
         assertThat(commands.cancelCreated(merchant, orderId).status()).isEqualTo("CANCELLED");
         assertThat(commands.cancelCreated(merchant, orderId).status()).isEqualTo("CANCELLED");
+        assertThat(reservations.find(merchant, orderId)).containsExactly(
+                new ReservationQuery.Item(Long.toString(store), Long.toString(sku), 2, "RELEASED"));
+        assertThat(reservations.find(merchant + 1, orderId)).isEmpty();
         assertThat(jdbc.queryForObject("""
                 select reserved from inventory_stock_balances where merchant_id = ? and store_id = ? and sku_id = ?
                 """, Long.class, merchant, store, sku)).isZero();
