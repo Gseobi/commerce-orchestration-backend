@@ -10,6 +10,7 @@
                 "notification::api",
                 "order::api",
                 "orchestration::financial",
+                "orchestration::dashboard",
                 "config"
         }
 )
