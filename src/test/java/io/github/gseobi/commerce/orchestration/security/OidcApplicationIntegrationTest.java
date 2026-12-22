@@ -292,6 +292,47 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
     }
 
     @Test
+    void registerAndManageMerchantProduct(@Autowired TenantCatalogApplication catalog,
+            @Autowired TenantStockBalances balances) throws Exception {
+        var shop = store("FIRST");
+        long merchant = shop.merchantId();
+        member(shop, "actor-1", MembershipRole.OPERATOR);
+        member(shop, "actor-2", MembershipRole.VIEWER);
+        String operator = "Bearer " + FIXTURE.token();
+        String viewer = "Bearer " + FIXTURE.token(FIXTURE.claims().subject("actor-2").build(), FIXTURE.key, "at+jwt");
+        String products = "/api/merchants/" + merchant + "/catalog/products";
+        String body = """
+                {"name":"Bag","code":"BAG-1","unitPrice":5000,"currency":"KRW"}
+                """;
+        mvc.perform(post(products).header("Authorization", viewer).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(products).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+        mvc.perform(post(products).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest());
+        var item = catalog.search(merchant, "BAG-1", 0).items().getFirst();
+        String product = products + "/" + item.productId();
+        String rename = """
+                {"previousName":"Bag","name":"Tote"}
+                """;
+        mvc.perform(put(product + "/name").header("Authorization", operator)
+                .contentType(MediaType.APPLICATION_JSON).content(rename)).andExpect(status().isNoContent());
+        mvc.perform(put(product + "/name").header("Authorization", operator)
+                .contentType(MediaType.APPLICATION_JSON).content(rename)).andExpect(status().isConflict());
+        mvc.perform(post(product + "/skus").header("Authorization", operator)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"code":"BAG-2","unitPrice":6000,"currency":"KRW"}
+                        """)).andExpect(status().isOk());
+        assertThat(catalog.search(merchant, "Tote", 0).items()).hasSize(2);
+        String stock = path(shop) + "/skus/" + item.skuId() + "/balance";
+        mvc.perform(post(stock).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"initialOnHand\":5}")).andExpect(status().isNoContent());
+        mvc.perform(post(stock).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"initialOnHand\":9}")).andExpect(status().isBadRequest());
+        assertThat(balances.find(merchant, shop.id(), Long.parseLong(item.skuId())).orElseThrow().onHand()).isEqualTo(5);
+    }
+
+    @Test
     void offerWriteRequiresCurrentVersionAndOperator(@Autowired TenantCatalogApplication catalog) throws Exception {
         var shop = store("FIRST");
         long merchant = shop.merchantId();
