@@ -1,0 +1,6 @@
+.dashboard dl, .dashboard .buckets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px }
+.dashboard .buckets { margin-top: 16px; overflow-wrap: anywhere }
+.dashboard .buckets p { margin: 4px 0 }
+@media (max-width: 680px) {
+  .dashboard dl, .dashboard .buckets { grid-template-columns: minmax(0, 1fr) }
+}

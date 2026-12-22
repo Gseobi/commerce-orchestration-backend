@@ -6,6 +6,7 @@ import { connectStore, loadBalance, type Balance, type Scope } from './inventory
 import { StockAdjustment } from './StockAdjustment'
 import { Management } from './ProductManager'
 import './style.css'
+import { MerchantDashboard } from './MerchantDashboard'
 import { OrderBrowser } from './OrderBrowser'
 
 const samples = [
@@ -16,7 +17,7 @@ const samples = [
 
 class AccessError extends Error {}
 
-async function request(path: string, method = 'GET', body?: object) {
+async function sendRequest(path: string, method = 'GET', body?: object) {
   const response = await fetch(path, {
     cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000),
     method, body: body ? JSON.stringify(body) : undefined,
@@ -54,6 +55,13 @@ function Summary({ balance: b, title }: { balance: Balance; title: string }) {
 }
 
 function Lookup() {
+  const [revision, setRevision] = useState(0)
+
+  function request(path: string, method = 'GET', body?: object) {
+    if (method !== 'GET') setRevision(value => value + 1)
+    return sendRequest(path, method, body)
+  }
+
   const [scope, setScope] = useState<Scope>({ merchant: '', store: '', sku: '' })
   const [balance, setBalance] = useState<Balance>()
   const [message, setMessage] = useState('')
@@ -146,6 +154,7 @@ function Lookup() {
         ? <p><a href="/auth/login">가맹점 로그인</a></p>
         : <p>인증 게이트웨이 연결이 필요합니다. 샘플은 데모 데이터 탭에서 확인하세요.</p>}
     </>}
+    {storeName && <MerchantDashboard key={revision} merchant={scope.merchant} busy={busy} run={manage} request={request} />}
     {storeName && <OrderBrowser invalidateStock={() => setBalance(undefined)} merchant={scope.merchant} busy={busy} run={manage} request={request} />}
     {storeName && <section>
       <form onSubmit={event => { event.preventDefault(); void search() }}>
@@ -210,6 +219,7 @@ function App() {
         <button aria-pressed={!demo} onClick={() => setDemo(false)}>API 조회</button>
       </div>
       {demo ? <>
+        <MerchantDashboard demo />
         <p>샘플 매장의 가상 데이터입니다.</p>
         <div className="catalog">
           <label>상품명 또는 SKU
