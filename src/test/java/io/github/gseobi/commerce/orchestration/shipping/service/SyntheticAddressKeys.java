@@ -29,6 +29,16 @@ public final class SyntheticAddressKeys implements AddressCipher.Keys {
         return key;
     }
 
+    @Override
+    public void discardUnused(AddressCipher.Scope scope, UUID reference) {
+        requireNoTransaction();
+        keys.remove(new Key(scope, reference));
+    }
+
+    public int retainedCount() {
+        return keys.size();
+    }
+
     private void requireNoTransaction() {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new AssertionError("Key operation inside transaction");

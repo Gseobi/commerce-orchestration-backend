@@ -16,6 +16,8 @@ final class AddressCipher {
     interface Keys {
         // Allocate a fresh per-snapshot AES key and retain only its wrapped form outside this process.
         UUID allocate(Scope scope) throws GeneralSecurityException;
+        // Idempotent. Only discard a fresh allocation owned by this scope and attempt.
+        void discardUnused(Scope scope, UUID reference) throws GeneralSecurityException;
         SecretKey resolve(Scope scope, UUID reference) throws GeneralSecurityException;
     }
 
@@ -61,9 +63,24 @@ final class AddressCipher {
             throw new IllegalArgumentException("Invalid address size");
         }
         UUID key = keys.allocate(scope);
-        byte[] nonce = new byte[12];
-        random.nextBytes(nonce);
-        return new Envelope(key, nonce, cipher(Cipher.ENCRYPT_MODE, scope, key, nonce).doFinal(address));
+        try {
+            byte[] nonce = new byte[12];
+            random.nextBytes(nonce);
+            return new Envelope(key, nonce, cipher(Cipher.ENCRYPT_MODE, scope, key, nonce).doFinal(address));
+        } catch (GeneralSecurityException | RuntimeException failure) {
+            discardUnused(scope, key, failure);
+            throw failure;
+        }
+    }
+
+    void discardUnused(Scope scope, UUID reference, Exception failure) {
+        try {
+            keys.discardUnused(scope, reference);
+        } catch (GeneralSecurityException | RuntimeException cleanup) {
+            if (failure != cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+        }
     }
 
     byte[] open(Scope scope, Envelope envelope) throws GeneralSecurityException {

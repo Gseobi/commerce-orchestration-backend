@@ -7,6 +7,7 @@ import io.github.gseobi.commerce.orchestration.merchant.api.MerchantPermission;
 import io.github.gseobi.commerce.orchestration.shipping.api.ShipmentAddresses;
 import java.security.GeneralSecurityException;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -14,6 +15,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 @RequiredArgsConstructor
@@ -27,17 +30,34 @@ class ShipmentAddressService implements ShipmentAddresses {
     @Override
     public void store(Snapshot s, String actor, byte[] address) throws GeneralSecurityException {
         transactions.executeWithoutResult(tx -> authorize(s, actor, false));
-        var envelope = cipher().seal(scope(s), address);
-        transactions.executeWithoutResult(tx -> {
-            authorize(s, actor, true);
-            jdbc.update("""
-                    insert into tenant_shipment_addresses
-                        (merchant_id, order_id, shipment_id, address_version, key_ref, nonce, ciphertext)
-                    values (?, ?, ?, ?, ?, ?, ?)
-                    """, s.merchantId(), s.orderId(), s.shipmentId(), s.version(),
-                    envelope.keyRef(), envelope.nonce(), envelope.ciphertext());
-            audit(s, actor, "STORED");
-        });
+        var cipher = cipher();
+        var scope = scope(s);
+        var envelope = cipher.seal(scope, address);
+        var rolledBack = new AtomicBoolean();
+        try {
+            transactions.executeWithoutResult(tx -> {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        rolledBack.set(status == STATUS_ROLLED_BACK);
+                    }
+                });
+                authorize(s, actor, true);
+                jdbc.update("""
+                        insert into tenant_shipment_addresses
+                            (merchant_id, order_id, shipment_id, address_version, key_ref, nonce, ciphertext)
+                        values (?, ?, ?, ?, ?, ?, ?)
+                        """, s.merchantId(), s.orderId(), s.shipmentId(), s.version(),
+                        envelope.keyRef(), envelope.nonce(), envelope.ciphertext());
+                audit(s, actor, "STORED");
+            });
+        } catch (RuntimeException failure) {
+            // Never delete a key when the database commit outcome is unknown.
+            if (rolledBack.get()) {
+                cipher.discardUnused(scope, envelope.keyRef(), failure);
+            }
+            throw failure;
+        }
     }
 
     @Override
