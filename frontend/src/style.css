@@ -1,0 +1,31 @@
+* { box-sizing: border-box }
+body { margin: 0; font: 16px/1.5 system-ui,sans-serif; background: #f6f7f9; color: #192639 }
+header, section { background: white; border-bottom: 1px solid #dae0e8 }
+header div, main { width: min(92%, 920px); margin: auto }
+header div { padding: 18px 0; font-weight: 700 }
+span { margin-left: 12px; font-weight: 400 }
+main { padding: 32px 0 }
+h1 { font-size: 26px; margin: 0 0 20px }
+h2 { font-size: 19px; margin: 0; overflow-wrap: anywhere }
+button, input, select { font: inherit; padding: 9px 14px; border: 1px solid #bcc7d6; border-radius: 6px; background: white; color: inherit; min-height: 44px }
+button, select { cursor: pointer }
+button[aria-pressed=true], form button { background: #214e88; border-color: #214e88; color: white }
+button:disabled { opacity: .65 }
+input, select { width: 100%; display: block; margin-top: 6px }
+select { max-width: 360px }
+.modes, .line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.line { justify-content: space-between }
+form, dl { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)) auto; gap: 12px; align-items: end }
+section { margin-top: 24px; padding: clamp(16px,4vw,28px); border: 1px solid #dae0e8; border-radius: 10px }
+p, dt, small, span { color: #526177 }
+dl { grid-template-columns: repeat(4,minmax(0,1fr)); margin: 24px 0 }
+dd { margin: 4px 0 0; font-size: 24px; font-weight: 600; overflow-wrap: anywhere }
+dd, dt { font-variant-numeric: tabular-nums }
+strong, dl div:first-child dd { color: #214e88 }
+.low, [role=status] { color: #a13715 }
+[role=status]:not(:empty) { margin-top: 16px }
+@media (max-width: 680px) {
+  form { grid-template-columns: 1fr }
+  dl { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  main { padding-top: 20px }
+}

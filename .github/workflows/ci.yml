@@ -7,6 +7,8 @@ on:
       - master
       - develop
     paths-ignore:
+      - 'frontend/**'
+      - '.github/workflows/frontend.yml'
       - 'README.md'
       - 'HELP.md'
       - 'AGENTS.md'
