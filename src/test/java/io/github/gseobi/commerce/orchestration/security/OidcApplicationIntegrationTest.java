@@ -779,6 +779,100 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
     }
 
     @Test
+    void dashboardIsReadOnlyAndDistinguishesAnEmptyMerchantFromDeniedAccess() throws Exception {
+        var shop = store("FIRST");
+        var other = store("SECOND");
+        tenantOrder(other);
+        String token = "Bearer " + FIXTURE.token();
+        String url = "/api/merchants/" + shop.merchantId() + "/dashboard";
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(get(url).header("Authorization", token)).andExpect(status().isForbidden());
+        var viewer = member(shop, "actor-1", MembershipRole.VIEWER);
+        mvc.perform(get("/api/merchants/" + other.merchantId() + "/dashboard").header("Authorization", token))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(url).header("Authorization", token)).andExpect(status().isForbidden());
+        mvc.perform(get(url).header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(jsonPath("$.data.merchantId").value(Long.toString(shop.merchantId())))
+                .andExpect(jsonPath("$.data.asOf").isString())
+                .andExpect(jsonPath("$.data.orders", org.hamcrest.Matchers.aMapWithSize(0)))
+                .andExpect(jsonPath("$.data.payments", org.hamcrest.Matchers.aMapWithSize(0)))
+                .andExpect(jsonPath("$.data.settlements", org.hamcrest.Matchers.aMapWithSize(0)))
+                .andExpect(jsonPath("$.data.reservedUnits").value("0"))
+                .andExpect(jsonPath("$.data.shortageCount").value(0));
+        viewer.revoke();
+        memberships.saveAndFlush(viewer);
+        mvc.perform(get(url).header("Authorization", token)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void dashboardCountsAllOrdersAndOnlyTheLatestFinancialRecordsPerOrder() throws Exception {
+        var shop = store("FIRST");
+        var other = store("SECOND");
+        member(shop, "actor-1", MembershipRole.VIEWER);
+        long oldest = tenantOrder(shop);
+        for (int i = 0; i < 20; i++) {
+            tenantOrder(shop);
+        }
+        long foreign = tenantOrder(other);
+        dashboardRecords(shop, oldest, "FAILED", "FAILED");
+        dashboardRecords(shop, oldest, "READY", "REQUESTED");
+        dashboardRecords(other, foreign, "FAILED", "FAILED");
+        mvc.perform(get("/api/merchants/" + shop.merchantId() + "/dashboard")
+                        .header("Authorization", "Bearer " + FIXTURE.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.orders.CREATED").value(21))
+                .andExpect(jsonPath("$.data.payments", org.hamcrest.Matchers.aMapWithSize(2)))
+                .andExpect(jsonPath("$.data.payments.READY").value(1))
+                .andExpect(jsonPath("$.data.payments.NO_RECORD").value(20))
+                .andExpect(jsonPath("$.data.settlements", org.hamcrest.Matchers.aMapWithSize(2)))
+                .andExpect(jsonPath("$.data.settlements.REQUESTED").value(1))
+                .andExpect(jsonPath("$.data.settlements.NO_RECORD").value(20));
+    }
+
+    private void dashboardRecords(StoreView shop, long orderId, String payment, String settlement) {
+        jdbc.update("""
+                insert into payments (merchant_id, order_id, ownership_mode, amount, status, created_at, updated_at)
+                values (?, ?, 'TENANT', 10, ?, current_timestamp, current_timestamp)
+                """, shop.merchantId(), orderId, payment);
+        jdbc.update("""
+                insert into settlements (merchant_id, order_id, ownership_mode, status, created_at, updated_at)
+                values (?, ?, 'TENANT', ?, current_timestamp, current_timestamp)
+                """, shop.merchantId(), orderId, settlement);
+    }
+
+    @Test
+    void dashboardTracksReservedUnitsAndOnlyConfiguredShortagesUntilRelease(
+            @Autowired TenantCatalogApplication catalog, @Autowired TenantStockBalances balances,
+            @Autowired TenantStockShortages shortages) throws Exception {
+        var shop = store("FIRST");
+        long merchant = shop.merchantId();
+        member(shop, "actor-1", MembershipRole.VIEWER);
+        long sku = catalog.registerSku(merchant, catalog.registerProduct(merchant, "Shirt"),
+                "SKU-1", BigDecimal.TEN, "KRW");
+        long unconfigured = catalog.registerSku(merchant, catalog.registerProduct(merchant, "Bag"),
+                "SKU-2", BigDecimal.TEN, "KRW");
+        balances.open(merchant, shop.id(), unconfigured, 0);
+        balances.open(merchant, shop.id(), sku, 3);
+        shortages.configure(merchant, shop.id(), sku, 1);
+        var order = orders.createLineOrder(merchant, java.util.UUID.randomUUID(),
+                new CreateTenantLineOrderCommand(shop.id(), "fixture",
+                        java.util.List.of(new CreateTenantLineOrderCommand.Item(sku, 2))));
+        String url = "/api/merchants/" + merchant + "/dashboard";
+        String token = "Bearer " + FIXTURE.token();
+        mvc.perform(get(url).header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reservedUnits").value("2"))
+                .andExpect(jsonPath("$.data.shortageCount").value(1));
+        orders.cancelCreated(merchant, order.order().orderId());
+        mvc.perform(get(url).header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reservedUnits").value("0"))
+                .andExpect(jsonPath("$.data.shortageCount").value(0));
+    }
+
+    @Test
     void financialStatusIsReadOnlyTenantScopedAndRedacted() throws Exception {
         var shop = store("FIRST");
         var other = store("OTHER");

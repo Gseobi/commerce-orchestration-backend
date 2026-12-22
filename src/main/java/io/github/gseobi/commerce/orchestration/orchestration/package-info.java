@@ -4,6 +4,7 @@
                 "common::error",
                 "common::metrics",
                 "order::api",
+                "inventory::api",
                 "payment::api",
                 "settlement::api",
                 "notification::api",
