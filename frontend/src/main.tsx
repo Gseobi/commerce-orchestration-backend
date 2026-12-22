@@ -3,6 +3,7 @@ import { filterProducts, searchCatalog, type Page, type StockFilter } from './ca
 import { useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { connectStore, loadBalance, type Balance, type Scope } from './inventory'
+import { StockAdjustment } from './StockAdjustment'
 import { Management } from './ProductManager'
 import './style.css'
 
@@ -187,6 +188,7 @@ function Lookup() {
       request={request} busy={busy} run={manage} />}
     <div role="status">{message}</div>
     {balance && <Summary title={`SKU ${scope.sku}`} balance={balance} />}
+    {balance && <StockAdjustment scope={scope} balance={balance} busy={busy} run={manage} request={request} />}
   </>
 }
 

@@ -38,3 +38,16 @@ test('connect only the requested merchant and store', async () => {
   }
   await assert.rejects(connectStore(scope, async () => ({ success: true, data: { ...store, merchantId: Number(scope.merchant) } })))
 })
+
+test('manual movements preserve reserved inventory and safe quantities', async () => {
+  const { preview, parseHistory } = await import('../src/inventory.ts')
+  const balance = { onHand: 10, reserved: 4 }
+  assert.equal(preview(balance, 'OUT', '6'), 4)
+  assert.equal(preview(balance, 'OUT', '7'), null)
+  assert.equal(preview(balance, 'IN', '2'), 12)
+  assert.equal(preview(balance, 'COUNT', '3'), null)
+  assert.equal(preview(balance, 'COUNT', '4'), 4)
+  assert.equal(preview(balance, 'IN', '9007199254740991'), null)
+  assert.equal(preview(balance, 'OUT', '0'), null)
+  assert.throws(() => parseHistory({ success: true, data: [{ id: '../' }] }))
+})

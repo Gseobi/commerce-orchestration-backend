@@ -54,3 +54,29 @@ export async function connectStore(scope: Omit<Scope, 'sku'>, request: (path: st
   }
   throw Error('매장 정보를 확인할 수 없습니다.')
 }
+
+export const changes = { IN: '입고', OUT: '출고', COUNT: '실사' }
+export type Kind = keyof typeof changes
+
+export function preview(balance: Balance, kind: Kind, input: string) {
+  const n = Number(input)
+  if (!/^\d+$/.test(input) || !Number.isSafeInteger(n) || (kind !== 'COUNT' && n === 0)) return null
+  const next = kind === 'COUNT' ? n : balance.onHand + (kind === 'IN' ? n : -n)
+  return Number.isSafeInteger(next) && next >= balance.reserved ? next : null
+}
+
+export type Movement = {
+  id: string; reference: string; kind: Kind; previous: string; resulting: string; createdAt: string
+}
+
+export function parseHistory(response: unknown): Movement[] {
+  const body = response as { success?: boolean; data?: Movement[] }
+  if (body?.success !== true || !Array.isArray(body.data) || body.data.length > 20 ||
+      !body.data.every(row => row && typeof row.id === 'string' && /^[1-9]\d*$/.test(row.id) &&
+        typeof row.reference === 'string' && Object.hasOwn(changes, row.kind) &&
+        typeof row.previous === 'string' && typeof row.resulting === 'string' &&
+        typeof row.createdAt === 'string' && Number.isFinite(Date.parse(row.createdAt)))) {
+    throw Error('전표 응답을 확인할 수 없습니다.')
+  }
+  return body.data
+}

@@ -47,3 +47,4 @@ fieldset { min-width: 0; margin: 24px 0; padding: 16px; border: 1px solid #bcc7d
 fieldset h2 { margin-block: 20px 12px }
 fieldset form { grid-template-columns: repeat(auto-fit,minmax(min(100%, 190px),1fr)); margin: 16px 0 }
 summary { cursor: pointer; padding-block: 12px; color: #214e88 }
+.results article { overflow-wrap: anywhere; border-top: 1px solid #dae0e8; padding-top: 10px }
