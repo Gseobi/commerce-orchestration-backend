@@ -9,6 +9,7 @@
                 "merchant::api",
                 "notification::api",
                 "order::api",
+                "orchestration::financial",
                 "config"
         }
 )
