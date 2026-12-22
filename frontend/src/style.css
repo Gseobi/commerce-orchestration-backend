@@ -34,3 +34,9 @@ strong, dl div:first-child dd { color: #214e88 }
   form { grid-template-columns: repeat(2,minmax(0,1fr)) auto }
   form:has(label:only-of-type) { grid-template-columns: minmax(0,1fr) auto }
 }
+.catalog { display: grid; gap: 12px; align-items: end }
+.catalog select { max-width: none }
+.catalog + [role=status] { color: #526177 }
+@media (min-width: 681px) {
+  .catalog { grid-template-columns: 2fr 1fr auto }
+}
