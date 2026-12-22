@@ -220,7 +220,8 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
     }
 
     @Test
-    void encryptsScopedAddressAndAuditsBeforeDisclosure(@Autowired ShipmentAddresses addresses,
+    void encryptsScopedAddressAndAuditsBeforeDisclosure(@Autowired SyntheticAddressKeys keys,
+            @Autowired ShipmentAddresses addresses,
             @Autowired ShipmentPreparation shipping, @Autowired MerchantMembershipRepository memberships) throws Exception {
         var payment = preparedLine().payment();
         long merchant = payment.merchant();
@@ -232,18 +233,29 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
         long shipment = shipping.prepare(merchant, "operator", payment.order(), UUID.randomUUID()).shipmentId();
         var scope = new ShipmentAddresses.Snapshot(merchant, payment.order(), shipment, 1);
         byte[] address = "synthetic fixture".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        int initial = keys.retainedCount();
         addresses.store(scope, "operator", address);
+        assertThat(keys.retainedCount()).isEqualTo(initial + 1);
+        assertThatThrownBy(() -> addresses.store(scope, "operator", address))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThat(keys.retainedCount()).isEqualTo(initial + 1);
         assertThat(jdbc.queryForObject("select ciphertext from tenant_shipment_addresses where shipment_id = ?",
                 byte[].class, shipment)).hasSize(address.length + 16);
         assertThatThrownBy(() -> addresses.open(scope, "viewer")).isInstanceOf(BusinessException.class);
         assertThat(addresses.open(scope, "operator")).isEqualTo(address);
         jdbc.execute("alter table tenant_shipment_address_audit add constraint reject_open check (false) not valid");
         try {
+            var second = new ShipmentAddresses.Snapshot(merchant, payment.order(), shipment, 2);
+            assertThatThrownBy(() -> addresses.store(second, "operator", address))
+                    .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+            assertThat(keys.retainedCount()).isEqualTo(initial + 1);
             assertThatThrownBy(() -> addresses.open(scope, "operator"))
                     .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
         } finally {
             jdbc.execute("alter table tenant_shipment_address_audit drop constraint reject_open");
         }
+        assertThat(jdbc.queryForObject("select count(*) from tenant_shipment_addresses where shipment_id = ?",
+                Long.class, shipment)).isOne();
         assertThat(shipping.cancel(merchant, "operator", shipment, UUID.randomUUID())).isTrue();
         assertThatThrownBy(() -> addresses.open(scope, "operator")).isInstanceOf(BusinessException.class);
         assertThat(jdbc.queryForList("""
