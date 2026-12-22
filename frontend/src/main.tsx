@@ -6,6 +6,7 @@ import { connectStore, loadBalance, type Balance, type Scope } from './inventory
 import { StockAdjustment } from './StockAdjustment'
 import { Management } from './ProductManager'
 import './style.css'
+import { OrderBrowser } from './OrderBrowser'
 
 const samples = [
   { sku: '101', name: '코튼 티셔츠', onHand: 120, reserved: 28, available: 92, threshold: 20, shortage: false },
@@ -26,7 +27,7 @@ async function request(path: string, method = 'GET', body?: object) {
   if (response.status === 400) throw Error('입력값 또는 중복 등록 여부를 확인하세요.')
   if (response.status === 401) throw new AccessError('로그인이 필요합니다.')
   if (response.status === 403) throw new AccessError('가맹점 조회 권한이 없습니다.')
-  if (response.status === 404) throw Error('매장 또는 재고를 찾을 수 없습니다.')
+  if (response.status === 404) throw Error('요청한 정보를 찾을 수 없습니다.')
   if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
     throw Error('API 연결 설정을 확인해 주세요.')
   }
@@ -145,6 +146,7 @@ function Lookup() {
         ? <p><a href="/auth/login">가맹점 로그인</a></p>
         : <p>인증 게이트웨이 연결이 필요합니다. 샘플은 데모 데이터 탭에서 확인하세요.</p>}
     </>}
+    {storeName && <OrderBrowser merchant={scope.merchant} busy={busy} run={manage} request={request} />}
     {storeName && <section>
       <form onSubmit={event => { event.preventDefault(); void search() }}>
         <label>가맹점 상품명 또는 SKU 코드
@@ -202,7 +204,7 @@ function App() {
   return <>
     <header><div>Commerce <span>가맹점 관리</span></div></header>
     <main>
-      <h1>재고 조회</h1>
+      <h1>{demo ? '재고 조회' : '상품·재고 및 주문 조회'}</h1>
       <div className="modes">
         <button aria-pressed={demo} onClick={() => setDemo(true)}>데모 데이터</button>
         <button aria-pressed={!demo} onClick={() => setDemo(false)}>API 조회</button>
