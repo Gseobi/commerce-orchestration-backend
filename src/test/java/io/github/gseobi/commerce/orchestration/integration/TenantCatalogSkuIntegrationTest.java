@@ -47,6 +47,24 @@ class TenantCatalogSkuIntegrationTest extends TestcontainersIntegrationSupport {
     private PlatformTransactionManager transactionManager;
 
     @Test
+    void searchIsTenantScopedLiteralAndPaged() {
+        long owner = merchant("catalog-search");
+        long other = merchant("catalog-other");
+        for (int i = 0; i < 21; i++) {
+            long product = catalog.registerProduct(owner, "Blue Shirt " + i);
+            catalog.registerSku(owner, product, "BLUE-" + i, PRICE, "KRW");
+        }
+        var first = catalog.search(owner, "shirt", 0);
+        assertThat(first.items()).hasSize(20);
+        assertThat(first.next()).isEqualTo(first.items().getLast().skuId());
+        var last = catalog.search(owner, "blue-", Long.parseLong(first.next()));
+        assertThat(last.items()).extracting(TenantCatalogApplication.Item::code).containsExactly("BLUE-20");
+        assertThat(last.next()).isNull();
+        assertThat(catalog.search(other, "", 0).items()).isEmpty();
+        assertThat(catalog.search(owner, "%", 0).items()).isEmpty();
+    }
+
+    @Test
     void optionsAreUniquePerProductImmutableAndMerchantScoped() {
         long merchant = merchant("first"), other = merchant("other");
         long shirt = catalog.registerProduct(merchant, "Shirt");

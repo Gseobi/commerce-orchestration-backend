@@ -29,6 +29,27 @@ class TenantCatalogService implements TenantCatalogApplication, CatalogOrderRead
     private final ObjectMapper mapper;
 
     @Override
+    public Page search(long merchantId, String query, long after) {
+        if (after < 0 || query.length() > 120 || query.indexOf(0) >= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST);
+        }
+        merchants.lockActiveMerchant(merchantId);
+        var rows = jdbc.sql("""
+                select s.id, p.name, s.sku_code, s.sellable
+                from catalog_skus s join catalog_products p
+                  on p.id = s.product_id and p.merchant_id = s.merchant_id
+                where s.merchant_id = :merchant and s.id > :after
+                  and (strpos(lower(p.name), lower(:term)) > 0
+                    or strpos(lower(s.sku_code), lower(:term)) > 0)
+                order by s.id limit 21
+                """)
+                .param("merchant", merchantId).param("after", after).param("term", query.strip())
+                .query((row, index) -> new Item(row.getString("id"), row.getString("name"),
+                        row.getString("sku_code"), row.getBoolean("sellable"))).list();
+        return rows.size() > 20 ? new Page(rows.subList(0, 20), rows.get(19).skuId()) : new Page(rows, null);
+    }
+
+    @Override
     public long registerProduct(long merchantId, String name) {
         if (name == null || name.isBlank() || name.strip().length() > 120 || name.indexOf(0) >= 0) {
             throw new IllegalArgumentException("Product name must contain 1 to 120 characters");

@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { filterProducts, type StockFilter } from './catalog'
+import { filterProducts, searchCatalog, type Page, type StockFilter } from './catalog'
 import { useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { connectStore, loadBalance, type Balance, type Scope } from './inventory'
@@ -52,6 +52,34 @@ function Lookup() {
   const fields: (keyof Scope)[] = storeName ? ['sku'] : ['merchant', 'store']
   const [busy, setBusy] = useState(false)
 
+  const [term, setTerm] = useState('')
+  const [page, setPage] = useState<Page>()
+
+  function clearCatalog() {
+    setTerm('')
+    setPage(undefined)
+  }
+
+  async function search(after = '0') {
+    setBusy(true)
+    setMessage('검색 중…')
+    setBalance(undefined)
+    setScope({ ...scope, sku: '' })
+    try {
+      setPage(await searchCatalog(scope.merchant, term, after, request))
+      setMessage('')
+    } catch (error) {
+      setPage(undefined)
+      if (error instanceof AccessError) {
+        setStoreName('')
+        clearCatalog()
+      }
+      setMessage(error instanceof AccessError ? error.message : '상품 목록을 가져오지 못했습니다.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
@@ -62,7 +90,7 @@ function Lookup() {
       else setStoreName(await connectStore(scope, request))
       setMessage('')
     } catch (error) {
-      if (error instanceof AccessError) setStoreName('')
+      if (error instanceof AccessError) { setStoreName(''); clearCatalog() }
       setMessage(error instanceof AccessError || (error instanceof Error && error.constructor === Error)
         ? error.message : '서버에 연결할 수 없습니다. 연결 상태를 확인해 주세요.')
     } finally {
@@ -77,6 +105,7 @@ function Lookup() {
         setStoreName('')
         setBalance(undefined)
         setMessage('')
+        clearCatalog()
         setScope({ merchant: '', store: '', sku: '' })
       }}>매장 변경</button>
     </div> : <>
@@ -85,6 +114,32 @@ function Lookup() {
         ? <p><a href="/auth/login">가맹점 로그인</a></p>
         : <p>인증 게이트웨이 연결이 필요합니다. 샘플은 데모 데이터 탭에서 확인하세요.</p>}
     </>}
+    {storeName && <section>
+      <form onSubmit={event => { event.preventDefault(); void search() }}>
+        <label>가맹점 상품명 또는 SKU 코드
+          <input type="search" maxLength={120} disabled={busy} value={term} onChange={event => {
+            setTerm(event.target.value)
+            setPage(undefined)
+            setMessage('')
+            setBalance(undefined)
+          }} />
+        </label>
+        <button disabled={busy}>상품 검색</button>
+      </form>
+      {page && <div className="results">
+        {!page.items.length && <p>검색 결과가 없습니다.</p>}
+        {page.items.map(item => <button key={item.skuId} disabled={busy}
+          aria-pressed={scope.sku === item.skuId} onClick={() => {
+            setScope({ ...scope, sku: item.skuId })
+            setBalance(undefined)
+            setMessage('')
+          }}>
+          {item.name} · {item.code} · {item.sellable ? '판매 중' : '판매 중지'}
+        </button>)}
+        {page.next && <button disabled={busy} onClick={() => void search(page.next ?? '0')}>다음 20건</button>}
+      </div>}
+      <small>상품을 선택한 뒤 아래에서 현재 매장의 재고를 조회하세요.</small>
+    </section>}
     <form onSubmit={submit}>
       {fields.map(key =>
         <label key={key}>{{ merchant: '가맹점', store: '매장', sku: 'SKU' }[key]} ID
