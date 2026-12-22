@@ -156,7 +156,7 @@ function Lookup() {
     </>}
     {storeName && <MerchantDashboard key={revision} merchant={scope.merchant} busy={busy} run={manage} request={request} />}
     {storeName && <OrderBrowser invalidateStock={() => setBalance(undefined)} merchant={scope.merchant} busy={busy} run={manage} request={request} />}
-    {storeName && <section>
+    {storeName && <section id="merchant-stock">
       <form onSubmit={event => { event.preventDefault(); void search() }}>
         <label>가맹점 상품명 또는 SKU 코드
           <input type="search" maxLength={120} disabled={busy} value={term} onChange={event => {
@@ -221,7 +221,7 @@ function App() {
       {demo ? <>
         <MerchantDashboard demo />
         <p>샘플 매장의 가상 데이터입니다.</p>
-        <div className="catalog">
+        <div id="sample-stock" className="catalog">
           <label>상품명 또는 SKU
             <input type="search" value={query} onChange={e => setQuery(e.target.value)} />
           </label>

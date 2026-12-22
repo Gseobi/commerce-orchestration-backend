@@ -796,6 +796,7 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
                 .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
                 .andExpect(jsonPath("$.data.merchantId").value(Long.toString(shop.merchantId())))
                 .andExpect(jsonPath("$.data.asOf").isString())
+                .andExpect(jsonPath("$.data.daily", org.hamcrest.Matchers.hasSize(0)))
                 .andExpect(jsonPath("$.data.orders", org.hamcrest.Matchers.aMapWithSize(0)))
                 .andExpect(jsonPath("$.data.payments", org.hamcrest.Matchers.aMapWithSize(0)))
                 .andExpect(jsonPath("$.data.settlements", org.hamcrest.Matchers.aMapWithSize(0)))
@@ -804,6 +805,72 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
         viewer.revoke();
         memberships.saveAndFlush(viewer);
         mvc.perform(get(url).header("Authorization", token)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void dailyDashboardBoundsOrderDatesAndUsesOnlyTheLatestPaymentPerCurrency() throws Exception {
+        var shop = store("FIRST");
+        var other = store("OTHER");
+        member(shop, "actor-1", MembershipRole.VIEWER);
+        String url = "/api/merchants/" + shop.merchantId() + "/dashboard";
+        String token = "Bearer " + FIXTURE.token();
+        var today = java.util.Objects.requireNonNull(jdbc.queryForObject("select current_date", java.time.LocalDate.class));
+        dailyOrder(other, 0, "USD", "99.99", "APPROVED");
+        dailyOrder(shop, -1, "USD", "30.00", "APPROVED");
+        dailyOrder(shop, 0, "USD", "1.09", "FAILED", "APPROVED");
+        dailyOrder(shop, 0, "USD", "2.11", "APPROVED");
+        dailyOrder(shop, 0, "USD", "8.00", "APPROVED", "CANCELLED");
+        dailyOrder(shop, 0, "KRW", "10.00");
+        for (int age : new int[] {6, 7, 29, 30, 89, 90}) {
+            dailyOrder(shop, age, "KRW", "10.00", "APPROVED");
+        }
+
+        mvc.perform(get(url).header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.days").value(7))
+                .andExpect(jsonPath("$.data.through").value(today.toString()))
+                .andExpect(jsonPath("$.data.daily", org.hamcrest.Matchers.hasSize(3)))
+                .andExpect(jsonPath("$.data.daily[0].date").value(today.minusDays(6).toString()))
+                .andExpect(jsonPath("$.data.daily[0].approvedAmount").value("10.00"))
+                .andExpect(jsonPath("$.data.daily[1].date").value(today.toString()))
+                .andExpect(jsonPath("$.data.daily[1].currency").value("KRW"))
+                .andExpect(jsonPath("$.data.daily[1].approvedCount").value(0))
+                .andExpect(jsonPath("$.data.daily[1].approvedAmount").value("0.00"))
+                .andExpect(jsonPath("$.data.daily[2].date").value(today.toString()))
+                .andExpect(jsonPath("$.data.daily[2].currency").value("USD"))
+                .andExpect(jsonPath("$.data.daily[2].orderCount").value(3))
+                .andExpect(jsonPath("$.data.daily[2].approvedCount").value(2))
+                .andExpect(jsonPath("$.data.daily[2].approvedAmount").value("3.20"));
+
+        for (int days : new int[] {7, 30, 90}) {
+            int size = switch (days) {
+                case 7 -> 3;
+                case 30 -> 5;
+                default -> 7;
+            };
+            mvc.perform(get(url).param("days", Integer.toString(days)).header("Authorization", token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.days").value(days))
+                    .andExpect(jsonPath("$.data.daily", org.hamcrest.Matchers.hasSize(size)))
+                    .andExpect(jsonPath("$.data.daily[0].date").value(today.minusDays(days - 1).toString()));
+        }
+        for (String invalid : java.util.List.of("0", "-7", "14", "91", "invalid")) {
+            mvc.perform(get(url).param("days", invalid).header("Authorization", token))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    private void dailyOrder(StoreView shop, int age, String currency, String amount, String... paymentStatuses) {
+        BigDecimal total = new BigDecimal(amount);
+        long orderId = orders.create(shop.merchantId(),
+                new CreateTenantOrderCommand(shop.id(), "fixture", total, currency)).orderId();
+        jdbc.update("update orders set created_at = current_date - cast(? as integer) where id = ?", age, orderId);
+        for (String paymentStatus : paymentStatuses) {
+            jdbc.update("""
+                    insert into payments (merchant_id, order_id, ownership_mode, amount, status, created_at, updated_at)
+                    values (?, ?, 'TENANT', ?, ?, current_timestamp, current_timestamp)
+                    """, shop.merchantId(), orderId, total, paymentStatus);
+        }
     }
 
     @Test
