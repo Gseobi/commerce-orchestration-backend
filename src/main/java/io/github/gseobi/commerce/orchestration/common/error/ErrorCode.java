@@ -10,6 +10,7 @@ public enum ErrorCode {
     DUPLICATE_STORE_CODE(HttpStatus.CONFLICT, "DUPLICATE_STORE_CODE", "이미 사용 중인 스토어 코드입니다."),
     ORDER_CREATION_REQUEST_CONFLICT(HttpStatus.CONFLICT, "ORDER_CREATION_REQUEST_CONFLICT",
             "다른 주문 정보로 사용된 생성 요청 ID입니다."),
+    STOCK_CHANGE_CONFLICT(HttpStatus.CONFLICT, "STOCK_CHANGE_CONFLICT", "현재 수량과 전표를 다시 확인하세요."),
     STOCK_BALANCE_NOT_FOUND(HttpStatus.NOT_FOUND, "STOCK_BALANCE_NOT_FOUND", "등록된 재고가 없습니다."),
     STOCK_THRESHOLD_NOT_FOUND(HttpStatus.NOT_FOUND, "STOCK_THRESHOLD_NOT_FOUND", "재고 임계치 설정 대상을 찾을 수 없습니다."),
     RECOVERY_POLICY_CONFLICT(HttpStatus.CONFLICT, "RECOVERY_POLICY_CONFLICT", "복구 정책을 다시 조회해 주세요."),
