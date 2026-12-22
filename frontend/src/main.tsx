@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { filterProducts, type StockFilter } from './catalog'
 import { useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { connectStore, loadBalance, type Balance, type Scope } from './inventory'
@@ -103,7 +104,11 @@ function Lookup() {
 
 function App() {
   const [demo, setDemo] = useState(true)
-  const [item, setItem] = useState(samples[0])
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<StockFilter>('all')
+  const [sku, setSku] = useState('')
+  const matches = filterProducts(samples, query, filter)
+  const item = matches.find(product => product.sku === sku) ?? matches[0]
   return <>
     <header><div>Commerce <span>가맹점 관리</span></div></header>
     <main>
@@ -114,12 +119,29 @@ function App() {
       </div>
       {demo ? <>
         <p>샘플 매장의 가상 데이터입니다.</p>
-        <label>상품 선택
-          <select value={item.sku} onChange={e => setItem(samples[e.target.selectedIndex])}>
-            {samples.map(s => <option key={s.sku} value={s.sku}>{s.name} · SKU {s.sku}</option>)}
-          </select>
-        </label>
-        <Summary title={item.name} balance={item} />
+        <div className="catalog">
+          <label>상품명 또는 SKU
+            <input type="search" value={query} onChange={e => setQuery(e.target.value)} />
+          </label>
+          <label>재고 상태
+            <select value={filter} onChange={e => setFilter(e.target.value as StockFilter)}>
+              <option value="all">전체</option>
+              <option value="normal">정상</option>
+              <option value="low">재고 부족</option>
+              <option value="unset">기준 미설정</option>
+            </select>
+          </label>
+          <button onClick={() => { setQuery(''); setFilter('all'); setSku('') }}>초기화</button>
+        </div>
+        <p role="status">검색 결과 {matches.length}건</p>
+        {item ? <>
+          <label>상품 선택
+            <select value={item.sku} onChange={e => setSku(e.target.value)}>
+              {matches.map(s => <option key={s.sku} value={s.sku}>{s.name} · SKU {s.sku}</option>)}
+            </select>
+          </label>
+          <Summary title={item.name} balance={item} />
+        </> : <p>일치하는 상품이 없습니다. 검색어나 재고 상태를 변경해 주세요.</p>}
       </> : <Lookup />}
     </main>
   </>
