@@ -26,7 +26,7 @@ class StockRestoreIntegrationTest {
             DockerImageName.parse("postgres:16-alpine")).withDatabaseName("stock_source");
 
     @ParameterizedTest
-    @ValueSource(strings = {"29", "30", "32", "33", "34", "35", "36"})
+    @ValueSource(strings = {"29", "30", "32", "33", "34", "35", "36", "40"})
     void restoresSeparateDatabaseAndPreservesDeliveryState(String version) throws Exception {
         boolean shipping = Integer.parseInt(version) >= 32;
         boolean cancelled = Integer.parseInt(version) >= 33;
@@ -61,6 +61,26 @@ class StockRestoreIntegrationTest {
             original.update("insert into tenant_parcels(merchant_id,order_id,shipment_id) values(1,1,1)");
             original.update("insert into tenant_parcel_lines values(1,1,1,1,2)");
         }
+        if ("40".equals(version)) {
+            original.update("""
+                    insert into tenant_shipment_addresses
+                        (merchant_id, order_id, shipment_id, address_version, key_ref, nonce, ciphertext)
+                    values (1,1,1,1,gen_random_uuid(),decode(repeat('01',12),'hex'),decode(repeat('02',48),'hex'))
+                    """);
+            original.update("""
+                    insert into tenant_shipment_address_audit
+                        (merchant_id, order_id, shipment_id, address_version, actor_id, action)
+                    values (1,1,1,1,'fixture','STORED'), (1,1,1,1,'fixture','OPEN_REQUESTED')
+                    """);
+            original.update("""
+                    insert into tenant_consumer_failures(topic, partition_id, record_offset, failure_type)
+                    values ('fixture',0,1,'Synthetic'), ('fixture',0,2,'Synthetic')
+                    """);
+            original.update("""
+                    insert into tenant_consumer_failure_reviews(topic, partition_id, record_offset, outcome, evidence_ref)
+                    values ('fixture',0,1,'ALREADY_APPLIED',gen_random_uuid())
+                    """);
+        }
         if (cancelled) {
             String cancel = """
                     update tenant_shipments set status = 'CANCELLED', cancelled_by = 'operator',
@@ -80,7 +100,7 @@ class StockRestoreIntegrationTest {
                     where merchant_id = 1 and id = 1 and offer_version = 0
                     """)).isOne();
         }
-        if ("36".equals(version)) {
+        if (Integer.parseInt(version) >= 36) {
             original.update("""
                     insert into tenant_recovery_policies(merchant_id, version, max_retries, created_by)
                     values(1,1,2,'ops'), (1,2,0,'ops')
@@ -134,7 +154,7 @@ class StockRestoreIntegrationTest {
             assertThatThrownBy(() -> restored.update("update catalog_skus set offer_version = -1 where id = 1"))
                     .isInstanceOf(DataIntegrityViolationException.class);
         }
-        if ("36".equals(version)) {
+        if (Integer.parseInt(version) >= 36) {
             tables.addAll(List.of("tenant_recovery_policies", "tenant_recovery_decisions"));
             assertThat(restored.queryForList("select coalesce(recovery_policy_version,0) from orders order by id",
                     Long.class)).containsExactly(0L, 1L);
@@ -144,10 +164,27 @@ class StockRestoreIntegrationTest {
                         .isInstanceOf(DataIntegrityViolationException.class);
             }
         }
+        if ("40".equals(version)) {
+            tables.addAll(List.of("tenant_consumer_failures", "tenant_consumer_failure_reviews",
+                    "tenant_shipment_addresses", "tenant_shipment_address_audit"));
+            assertThat(restored.queryForList("select record_offset from pending_consumer_failures", Long.class))
+                    .containsExactly(2L);
+            for (String mutation : List.of("delete from tenant_consumer_failure_reviews",
+                    "delete from tenant_shipment_address_audit",
+                    "update tenant_shipment_addresses set address_version = 9",
+                    """
+                    insert into tenant_shipment_addresses
+                    select merchant_id, order_id, shipment_id, 2, gen_random_uuid(), nonce, ciphertext, now()
+                    from tenant_shipment_addresses
+                    """)) {
+                assertThatThrownBy(() -> restored.update(mutation)).isInstanceOf(DataIntegrityViolationException.class);
+            }
+        }
         for (String table : tables) {
             String sql = "select row_to_json(t)::text from " + table + " t order by 1";
             var rows = original.queryForList(sql, String.class);
-            boolean twoRows = ("36".equals(version) && List.of("orders", "tenant_recovery_policies").contains(table))
+            boolean twoRows = List.of("tenant_consumer_failures", "tenant_shipment_address_audit").contains(table)
+                    || (Integer.parseInt(version) >= 36 && List.of("orders", "tenant_recovery_policies").contains(table))
                     || (table.equals("catalog_skus") && !version.equals("29"))
                     || (table.equals("inventory_stock_movements") && shipping);
             assertThat(rows).as(table).hasSize(twoRows ? 2 : 1);
