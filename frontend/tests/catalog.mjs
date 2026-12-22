@@ -15,3 +15,17 @@ test('match names and SKU with stock filters', () => {
   assert.deepEqual(filterProducts(items, '가방', 'normal'), [])
   assert.deepEqual(filterProducts(items, '', 'all'), items)
 })
+
+test('encode terms, preserve cursor and reject invalid responses', async () => {
+  const { searchCatalog } = await import('../src/catalog.ts')
+  const skuId = '9007199254740993'
+  const data = { items: [{ skuId, code: 'A', name: 'Bag', sellable: true }], next: skuId }
+  assert.deepEqual(await searchCatalog('5', 'A&B', '2', async path => {
+    assert.equal(path, '/api/merchants/5/catalog/skus?q=A%26B&after=2')
+    return { success: true, data }
+  }), data)
+  for (const next of ['1', '../']) {
+    await assert.rejects(searchCatalog('5', '', '0', async () => ({ success: true, data: { ...data, next } })))
+  }
+  await assert.rejects(searchCatalog('5', '', skuId, async () => ({ success: true, data })))
+})

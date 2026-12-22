@@ -40,3 +40,6 @@ strong, dl div:first-child dd { color: #214e88 }
 @media (min-width: 681px) {
   .catalog { grid-template-columns: 2fr 1fr auto }
 }
+.results { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; margin-block: 12px }
+.results button { text-align: left; overflow-wrap: anywhere }
+section + form { margin-top: 16px }
