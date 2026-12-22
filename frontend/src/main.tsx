@@ -146,7 +146,7 @@ function Lookup() {
         ? <p><a href="/auth/login">가맹점 로그인</a></p>
         : <p>인증 게이트웨이 연결이 필요합니다. 샘플은 데모 데이터 탭에서 확인하세요.</p>}
     </>}
-    {storeName && <OrderBrowser merchant={scope.merchant} busy={busy} run={manage} request={request} />}
+    {storeName && <OrderBrowser invalidateStock={() => setBalance(undefined)} merchant={scope.merchant} busy={busy} run={manage} request={request} />}
     {storeName && <section>
       <form onSubmit={event => { event.preventDefault(); void search() }}>
         <label>가맹점 상품명 또는 SKU 코드

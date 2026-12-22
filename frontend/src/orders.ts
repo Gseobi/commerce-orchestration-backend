@@ -45,3 +45,42 @@ export async function orderDetail(merchant: string, selected: Order, request: Re
   // Preserve the exact amount string from the list. The legacy detail API returns a JSON number.
   return { ...selected, status: row.status }
 }
+
+export type OrderRequest = (path: string, method?: 'POST') => Promise<unknown>
+
+export async function cancelCreated(merchant: string, order: Order, request: OrderRequest) {
+  if (order.status !== 'CREATED') throw Error('생성 상태인 주문만 취소할 수 있습니다.')
+  const result = await orderDetail(merchant, order, path => request(path + '/cancel', 'POST'))
+  if (result.status !== 'CANCELLED') throw Error('취소 결과를 다시 확인하세요.')
+  return result
+}
+
+export type Reservation = { storeId: string; skuId: string; quantity: number; status: string }
+export type Financial = { orderId: string; orderStatus: string; paymentStatus?: string | null; settlementStatus?: string | null }
+
+export async function reservations(merchant: string, orderId: string, request: Request) {
+  if (!id(orderId)) throw Error('주문 번호를 확인하세요.')
+  const body = await request(endpoint(merchant) + '/' + orderId + '/reservations') as {
+    success: boolean; data: Reservation[]
+  }
+  if (body?.success !== true || !Array.isArray(body.data) ||
+      !body.data.every(row => id(row?.storeId) && id(row.skuId) && Number.isSafeInteger(row.quantity) &&
+        row.quantity > 0 && ['RESERVED', 'COMMITTED', 'RELEASED'].includes(row.status))) {
+    throw Error('재고 예약 내역을 확인할 수 없습니다.')
+  }
+  return body.data
+}
+
+export async function financial(merchant: string, orderId: string, request: Request) {
+  if (!id(orderId)) throw Error('주문 번호를 확인하세요.')
+  const body = await request(endpoint(merchant) + '/' + orderId + '/financial-status') as {
+    success: boolean; data: Financial
+  }
+  const row = body?.data
+  if (body?.success !== true || row?.orderId !== orderId || typeof row.orderStatus !== 'string' ||
+      !row.orderStatus.trim() || [row.paymentStatus, row.settlementStatus].some(value =>
+        value != null && (typeof value !== 'string' || !value.trim()))) {
+    throw Error('결제·정산 상태를 확인할 수 없습니다.')
+  }
+  return row
+}
