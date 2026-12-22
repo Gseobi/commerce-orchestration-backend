@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import type { Entry } from './catalog'
+import { skuOptions, type Entry } from './catalog'
 import type { Scope } from './inventory'
 import { price, quantity, readOffer } from './management'
 
@@ -9,6 +9,19 @@ type Props = {
   busy: boolean
   run: (action: () => Promise<void>, refresh: boolean) => void
   request: (path: string, method?: string, body?: object) => Promise<unknown>
+}
+
+function OptionFields() {
+  const [count, setCount] = useState(1)
+  return <details className="sku-options">
+    <summary>SKU 옵션 설정 (선택)</summary>
+    {Array.from({ length: count }, (_, i) => <div key={i}>
+      <label>옵션명 {i + 1}<input name={'key' + i} maxLength={32} placeholder="색상" /></label>
+      <label>옵션값 {i + 1}<input name={'value' + i} maxLength={32} placeholder="검정" /></label>
+    </div>)}
+    {count < 8 && <button type="button" onClick={() => setCount(count + 1)}>옵션 추가</button>}
+    <small>양쪽이 빈 행은 제외합니다. 등록 후 옵션은 변경할 수 없습니다.</small>
+  </details>
 }
 
 export function Management({ scope, item, busy, run, request }: Props) {
@@ -34,7 +47,8 @@ export function Management({ scope, item, busy, run, request }: Props) {
 
   function registration(existing?: Entry) {
     return <form onSubmit={save(field => {
-      const sku = { code: field('code'), unitPrice: price(field('price')), currency: field('currency') }
+      const options = skuOptions(Array.from({ length: 8 }, (_, i) => [field('key' + i), field('value' + i)]))
+      const sku = { options, code: field('code'), unitPrice: price(field('price')), currency: field('currency') }
       return existing ? request(products + '/' + existing.productId + '/skus', 'POST', sku)
         : request(products, 'POST', { ...sku, name: field('name') })
     })}>
@@ -42,6 +56,7 @@ export function Management({ scope, item, busy, run, request }: Props) {
       <label>SKU 코드<input name="code" required pattern="[A-Z0-9\-]+" maxLength={64} placeholder="BAG-01" /></label>
       <label>판매가<input name="price" required inputMode="decimal" /></label>
       <label>통화<input name="currency" defaultValue="KRW" required pattern="[A-Z]{3}" /></label>
+      <OptionFields />
       <button>{existing ? 'SKU 추가' : '상품과 첫 SKU 등록'}</button>
     </form>
   }
@@ -51,6 +66,8 @@ export function Management({ scope, item, busy, run, request }: Props) {
     <details><summary>신규 상품 등록</summary>{registration()}</details>
     {item && <>
       <h2>{item.name} · {item.code}</h2>
+      {Object.entries(item.options ?? {}).map(([name, value]) =>
+        <div className="sku-value" key={name}>{name} · {value}</div>)}
       <details><summary>상품명 변경 및 SKU 추가</summary>
         <form onSubmit={save(field => request(products + '/' + item.productId + '/name', 'PUT',
           { previousName: item.name, name: field('name') }))}>

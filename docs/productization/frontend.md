@@ -48,7 +48,7 @@ frontend에서 `npm test`와 `npm run build`로 계약 테스트, 타입 검사�
 API 조회 탭에서 매장에 연결합니다. 실제 쓰기는 가맹점 WRITE 권한이 필요하며 데모 탭에서는 서버에 저장하지 않습니다. 인증 게이트웨이는 쓰기 메서드를 지원해야 하며 쿠키 기반 세션을 사용하면 서버에서 요청 출처와 CSRF 방어를 적용해야 합니다.
 
 1. 신규 상품 등록을 열고 상품명, SKU 코드, 판매가와 통화를 입력합니다. SKU 코드는 영문 대문자·숫자·하이픈 1~64자입니다. 웹 판매가는 양수이고 정수부 12자리, 소수부 2자리까지입니다. 첫 SKU 생성 실패 시 상품도 저장되지 않습니다.
-2. 상품을 검색하고 SKU를 선택합니다. 상품명 변경은 해당 상품의 모든 SKU에 적용됩니다. 추가 SKU는 현재 상품에 새 코드를 부여합니다. 옵션 편집은 지원하지 않습니다.
+2. 상품을 검색하고 SKU를 선택합니다. 상품명 변경은 해당 상품의 모든 SKU에 적용됩니다. 추가 SKU는 현재 상품에 새 코드를 부여합니다. 첫 SKU와 추가 SKU 모두 옵션 설정에서 색상·사이즈 같은 이름과 값을 최대 8쌍까지 등록할 수 있습니다. 각 항목은 공백을 정리하고 NFC 정규화 후 1~32자로 제한합니다. 같은 상품의 동일한 비어 있지 않은 옵션 조합은 중복 등록할 수 없습니다. 검색 결과에서 SKU를 선택하면 저장된 옵션을 확인할 수 있습니다. 기존 옵션은 변경하지 않고 새 SKU를 등록합니다.
 3. 판매 조건 불러오기로 현재 판매가와 판매 상태를 가져옵니다. 가격과 판매 여부를 수정하면 현재 통화와 조회한 버전을 함께 보냅니다. 다른 작업자가 먼저 변경했다면 다시 불러옵니다.
 4. 선택한 매장에서 최초 보유 수량을 한 번 등록합니다. 이미 등록된 잔액은 덮어쓰지 않습니다. 부족 기준은 0 이상으로 저장하거나 별도로 해제합니다. 기존 부족 이력은 유지됩니다.
 5. 저장 후 상품 또는 재고를 다시 조회합니다. 응답이 끊기면 재전송 전에 먼저 조회합니다. 매장 변경과 접근 거부 시 선택 목록을 비웁니다.
@@ -57,8 +57,8 @@ API 조회 탭에서 매장에 연결합니다. 실제 쓰기는 가맹점 WRITE
 
 | 메서드 | 경로 | 요청 필드 |
 |---|---|---|
-| POST | /catalog/products | name, code, unitPrice, currency |
-| POST | /catalog/products/{productId}/skus | code, unitPrice, currency |
+| POST | /catalog/products | name, code, unitPrice, currency, options(선택) |
+| POST | /catalog/products/{productId}/skus | code, unitPrice, currency, options(선택) |
 | PUT | /catalog/products/{productId}/name | previousName, name |
 | GET, PUT | /catalog/skus/{skuId}/offer | PUT 요청에 version, unitPrice, currency, sellable |
 | POST | /stores/{storeId}/skus/{skuId}/balance | initialOnHand |
