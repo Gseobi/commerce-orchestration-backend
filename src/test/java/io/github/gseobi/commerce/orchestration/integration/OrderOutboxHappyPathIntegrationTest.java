@@ -1,6 +1,7 @@
 package io.github.gseobi.commerce.orchestration.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -43,6 +44,48 @@ class OrderOutboxHappyPathIntegrationTest extends TestcontainersIntegrationSuppo
     @MockitoSpyBean
     private PaymentProviderClient provider;
 
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    // Bypass the provider's normal RuntimeException mapping to model a worker that never finalizes.
+    private static final class WorkerStopped extends Error {}
+
+    private java.util.List<String> reviewReasons(long id) {
+        return jdbc.queryForList("select review_reason from legacy_payment_review_candidates where order_id = ?",
+                String.class, id);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void interruptedApprovalRequiresReconciliationWithoutResend(boolean afterProvider) {
+        Long id = orderFacade.createOrder(new CreateOrderRequest(
+                "review", BigDecimal.TEN, "KRW", "interrupted")).orderId();
+        doAnswer(call -> {
+            if (afterProvider) {
+                call.callRealMethod();
+            }
+            throw new WorkerStopped();
+        }).when(provider).approve(eq(id), any(), any());
+        assertThatThrownBy(() -> orderFacade.orchestrate(id)).isInstanceOf(WorkerStopped.class);
+        assertThat(reviewReasons(id)).containsExactly("APPROVAL_IN_FLIGHT");
+        assertThat(orderFacade.orchestrate(id).orderStatus()).isEqualTo("PAYMENT_PENDING");
+        verify(provider).approve(eq(id), any(), any());
+    }
+
+    @Test
+    void interruptedCancellationRemainsVisibleAfterReplay() {
+        Long id = orderFacade.createOrder(new CreateOrderRequest(
+                "review", BigDecimal.TEN, "KRW", "FAIL_SETTLEMENT")).orderId();
+        doAnswer(call -> {
+            call.callRealMethod();
+            throw new WorkerStopped();
+        }).when(provider).cancel(eq(id), any());
+        assertThatThrownBy(() -> orderFacade.orchestrate(id)).isInstanceOf(WorkerStopped.class);
+        assertThat(orderFacade.orchestrate(id).orderStatus()).isEqualTo("FAILED");
+        assertThat(reviewReasons(id)).containsExactly("CANCELLATION_UNKNOWN");
+        verify(provider).cancel(eq(id), any());
+    }
+
     @Test
     void duplicateSeesCommittedClaimWhileApprovalIsBlocked() throws Exception {
         Long id = orderFacade.createOrder(new CreateOrderRequest(
@@ -80,6 +123,7 @@ class OrderOutboxHappyPathIntegrationTest extends TestcontainersIntegrationSuppo
         }).when(provider).cancel(eq(id), any());
         assertThat(orderFacade.orchestrate(id).orderStatus()).isEqualTo("CANCELLED");
         verify(provider).cancel(eq(id), any());
+        assertThat(reviewReasons(id)).isEmpty();
     }
 
     @Test
@@ -90,6 +134,7 @@ class OrderOutboxHappyPathIntegrationTest extends TestcontainersIntegrationSuppo
                 .when(provider).approve(eq(id), any(), any());
         assertThat(orderFacade.orchestrate(id).orderStatus()).isEqualTo("FAILED");
         assertThat(orderFacade.orchestrate(id).outboxEvents()).isEmpty();
+        assertThat(reviewReasons(id)).containsExactly("APPROVAL_UNKNOWN");
         verify(provider).approve(eq(id), any(), any());
     }
 
