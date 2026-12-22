@@ -11,7 +11,7 @@ export function filterProducts<T extends Product>(items: readonly T[], query: st
   })
 }
 
-export type Entry = { skuId: string; code: string; name: string; sellable: boolean }
+export type Entry = { productId: string; skuId: string; code: string; name: string; sellable: boolean }
 export type Page = { items: Entry[]; next: string | null }
 
 export async function searchCatalog(merchant: string, q: string, after: string,
@@ -22,7 +22,7 @@ export async function searchCatalog(merchant: string, q: string, after: string,
   const body = await request(path) as { success?: boolean; data?: Page } | null
   const page = body?.data
   if (body?.success !== true || !page || !Array.isArray(page.items) || page.items.length > 20 ||
-      !page.items.every(item => item && typeof item.skuId === 'string' && id.test(item.skuId) &&
+      !page.items.every(item => item && typeof item.productId === "string" && id.test(item.productId) && typeof item.skuId === 'string' && id.test(item.skuId) &&
         BigInt(item.skuId) > BigInt(after) && typeof item.name === 'string' &&
         typeof item.code === 'string' && typeof item.sellable === 'boolean') ||
       (page.next != null && page.next !== page.items.at(-1)?.skuId)) {

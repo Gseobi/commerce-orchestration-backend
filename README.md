@@ -2,7 +2,7 @@
 
 소규모 사업자가 주문을 받고 재고를 예약한 뒤 결제 결과에 따라 정산과 출고를 준비할 수 있도록 돕는 Spring Boot 기반 이커머스 백엔드입니다.
 
-[가맹점 재고 조회 데모](docs/productization/frontend.md)는 React와 TypeScript로 만든 반응형 웹입니다. Node.js 24에서 `cd frontend && npm ci && npm run dev`로 실행하면 서버 없이 샘플 재고를 볼 수 있습니다.
+[가맹점 재고 조회 데모](docs/productization/frontend.md)는 React와 TypeScript로 만든 반응형 웹입니다. 인증된 API 모드에서는 상품·SKU 등록, 상품명과 판매 조건 변경, 매장별 최초 재고와 부족 기준 설정을 지원합니다. Node.js 24에서 `cd frontend && npm ci && npm run dev`로 실행하면 서버 없이 샘플 재고를 볼 수 있습니다.
 
 **주문 한 건이 처리되는 과정**
 
