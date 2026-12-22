@@ -1,6 +1,7 @@
+/// <reference types="vite/client" />
 import { useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { loadBalance, type Balance, type Scope } from './inventory'
+import { connectStore, loadBalance, type Balance, type Scope } from './inventory'
 import './style.css'
 
 const samples = [
@@ -9,13 +10,16 @@ const samples = [
   { sku: '103', name: '스테인리스 텀블러', onHand: 36, reserved: 6, available: 30, threshold: null, shortage: false },
 ]
 
+class AccessError extends Error {}
+
 async function request(path: string) {
   const response = await fetch(path, {
     cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000),
     headers: { Accept: 'application/json' },
   })
-  if ([401, 403].includes(response.status)) throw Error('인증과 가맹점 조회 권한을 확인해 주세요.')
-  if (response.status === 404) throw Error('재고를 찾을 수 없습니다.')
+  if (response.status === 401) throw new AccessError('로그인이 필요합니다.')
+  if (response.status === 403) throw new AccessError('가맹점 조회 권한이 없습니다.')
+  if (response.status === 404) throw Error('매장 또는 재고를 찾을 수 없습니다.')
   if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
     throw Error('API 연결 설정을 확인해 주세요.')
   }
@@ -43,6 +47,8 @@ function Lookup() {
   const [scope, setScope] = useState<Scope>({ merchant: '', store: '', sku: '' })
   const [balance, setBalance] = useState<Balance>()
   const [message, setMessage] = useState('')
+  const [storeName, setStoreName] = useState('')
+  const fields: (keyof Scope)[] = storeName ? ['sku'] : ['merchant', 'store']
   const [busy, setBusy] = useState(false)
 
   async function submit(event: FormEvent) {
@@ -51,10 +57,12 @@ function Lookup() {
     setBalance(undefined)
     setMessage('조회 중…')
     try {
-      setBalance(await loadBalance(scope, request))
+      if (storeName) setBalance(await loadBalance(scope, request))
+      else setStoreName(await connectStore(scope, request))
       setMessage('')
     } catch (error) {
-      setMessage(error instanceof Error && error.constructor === Error
+      if (error instanceof AccessError) setStoreName('')
+      setMessage(error instanceof AccessError || (error instanceof Error && error.constructor === Error)
         ? error.message : '서버에 연결할 수 없습니다. 연결 상태를 확인해 주세요.')
     } finally {
       setBusy(false)
@@ -62,9 +70,22 @@ function Lookup() {
   }
 
   return <>
-    <p>인증된 동일 출처 API 연결이 필요합니다.</p>
+    {storeName ? <div className="line connected">
+      <h2>{storeName} · 가맹점 {scope.merchant} / 매장 {scope.store}</h2>
+      <button disabled={busy} onClick={() => {
+        setStoreName('')
+        setBalance(undefined)
+        setMessage('')
+        setScope({ merchant: '', store: '', sku: '' })
+      }}>매장 변경</button>
+    </div> : <>
+      <p>로그인 후 가맹점과 매장 ID로 조회 권한을 확인하세요.</p>
+      {import.meta.env.VITE_GATEWAY_LOGIN === 'true'
+        ? <p><a href="/auth/login">가맹점 로그인</a></p>
+        : <p>인증 게이트웨이 연결이 필요합니다. 샘플은 데모 데이터 탭에서 확인하세요.</p>}
+    </>}
     <form onSubmit={submit}>
-      {(Object.keys(scope) as (keyof Scope)[]).map(key =>
+      {fields.map(key =>
         <label key={key}>{{ merchant: '가맹점', store: '매장', sku: 'SKU' }[key]} ID
           <input required inputMode="numeric" disabled={busy} value={scope[key]}
             onChange={e => {
@@ -73,7 +94,7 @@ function Lookup() {
               setMessage('')
             }} />
         </label>)}
-      <button disabled={busy}>조회</button>
+      <button disabled={busy}>{storeName ? '조회' : '매장 연결'}</button>
     </form>
     <div role="status">{message}</div>
     {balance && <Summary title={`SKU ${scope.sku}`} balance={balance} />}

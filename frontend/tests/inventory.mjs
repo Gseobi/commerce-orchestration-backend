@@ -24,3 +24,17 @@ test('reject failures and inconsistent quantities', () => {
     assert.throws(() => parseBalance({ success: true, data: { ...data, available } }))
   }
 })
+
+test('connect only the requested merchant and store', async () => {
+  const { connectStore } = await import('../src/inventory.ts')
+  const target = { merchant: '1', store: '2' }
+  const store = { merchantId: 1, id: 2, name: '서울' }
+  assert.equal(await connectStore(target, async path => {
+    assert.equal(path, '/api/merchants/1/stores/2')
+    return { success: true, data: store }
+  }), '서울')
+  for (const change of [{ merchantId: 2 }, { id: 3 }, { name: '' }]) {
+    await assert.rejects(connectStore(target, async () => ({ success: true, data: { ...store, ...change } })))
+  }
+  await assert.rejects(connectStore(scope, async () => ({ success: true, data: { ...store, merchantId: Number(scope.merchant) } })))
+})
