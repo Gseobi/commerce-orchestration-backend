@@ -87,7 +87,9 @@ def test_classes(root):
 
 
 def classify(paths, root=Path(".")):
-    changed = [Path(path) for path in paths if not is_document(path)]
+    changed = [Path(path) for path in paths if not is_document(path)
+               and not Path(path).is_relative_to("frontend")
+               and str(path) != ".github/workflows/frontend.yml"]
     if not changed:
         return {"mode": "docs", "modules": [], "test": [], "integrationTest": []}
 
