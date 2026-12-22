@@ -8,11 +8,11 @@ public interface TenantCatalogApplication {
 
     record Created(String productId, String skuId) {}
 
-    Created createProduct(long merchantId, String name, String code, BigDecimal price, String currency);
+    Created createProduct(long merchantId, String name, String code, BigDecimal price, String currency, Map<String, String> options);
 
     void rename(long merchantId, long productId, String previousName, String name);
 
-    record Item(String skuId, String productId, String name, String code, boolean sellable) {}
+    record Item(String skuId, String productId, String name, String code, boolean sellable, Map<String, String> options) {}
 
     record Page(java.util.List<Item> items, String next) {}
 

@@ -35,7 +35,7 @@ class TenantCatalogService implements TenantCatalogApplication, CatalogOrderRead
         }
         merchants.lockActiveMerchant(merchantId);
         var rows = jdbc.sql("""
-                select s.id, s.product_id, p.name, s.sku_code, s.sellable
+                select s.id, s.product_id, p.name, s.sku_code, s.sellable, s.options
                 from catalog_skus s join catalog_products p
                   on p.id = s.product_id and p.merchant_id = s.merchant_id
                 where s.merchant_id = :merchant and s.id > :after
@@ -45,14 +45,14 @@ class TenantCatalogService implements TenantCatalogApplication, CatalogOrderRead
                 """)
                 .param("merchant", merchantId).param("after", after).param("term", query.strip())
                 .query((row, index) -> new Item(row.getString("id"), row.getString("product_id"), row.getString("name"),
-                        row.getString("sku_code"), row.getBoolean("sellable"))).list();
+                        row.getString("sku_code"), row.getBoolean("sellable"), decode(row.getString("options")))).list();
         return rows.size() > 20 ? new Page(rows.subList(0, 20), rows.get(19).skuId()) : new Page(rows, null);
     }
 
     @Override
-    public Created createProduct(long merchantId, String name, String code, BigDecimal price, String currency) {
+    public Created createProduct(long merchantId, String name, String code, BigDecimal price, String currency, Map<String, String> options) {
         long product = registerProduct(merchantId, name);
-        long sku = registerSku(merchantId, product, code, price, currency);
+        long sku = registerSku(merchantId, product, code, price, currency, options);
         return new Created(Long.toString(product), Long.toString(sku));
     }
 
@@ -137,6 +137,10 @@ class TenantCatalogService implements TenantCatalogApplication, CatalogOrderRead
         String json = jdbc.sql("select options from catalog_skus where merchant_id = :merchant and id = :sku")
                 .param("merchant", merchantId).param("sku", skuId)
                 .query(String.class).optional().orElseThrow(TenantCatalogService::unavailableSku);
+        return decode(json);
+    }
+
+    private Map<String, String> decode(String json) {
         try {
             return Map.copyOf(mapper.readValue(json, new TypeReference<Map<String, String>>() {}));
         } catch (JsonProcessingException ex) {

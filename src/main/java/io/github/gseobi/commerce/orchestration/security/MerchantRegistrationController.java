@@ -9,6 +9,8 @@ import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
 import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockBalances;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantPermission;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.HashMap;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
@@ -36,22 +38,22 @@ class MerchantRegistrationController {
     @PostMapping(PRODUCTS)
     ApiResponse<TenantCatalogApplication.Created> create(@PathVariable long merchantId, HttpServletRequest request) {
         long merchant = access.authorize(merchantId, MerchantPermission.WRITE).merchantId();
-        var body = MerchantJsonBody.read(request, mapper);
-        if (body.size() != 4 || !body.path("name").isTextual()) throw invalid();
+        var body = MerchantJsonBody.readCatalog(request, mapper);
+        if (body.size() != (body.has("options") ? 5 : 4) || !body.path("name").isTextual()) throw invalid();
         validateSku(body);
         return ApiResponse.success(catalog.createProduct(merchant, body.get("name").textValue(),
-                body.get("code").textValue(), body.get("unitPrice").decimalValue(), body.get("currency").textValue()));
+                body.get("code").textValue(), body.get("unitPrice").decimalValue(), body.get("currency").textValue(), options(body)));
     }
 
     @PostMapping(SKUS)
     ApiResponse<TenantCatalogApplication.Created> add(@PathVariable long merchantId, @PathVariable long productId,
             HttpServletRequest request) {
         long merchant = access.authorize(merchantId, MerchantPermission.WRITE).merchantId();
-        var body = MerchantJsonBody.read(request, mapper);
-        if (productId <= 0 || body.size() != 3) throw invalid();
+        var body = MerchantJsonBody.readCatalog(request, mapper);
+        if (productId <= 0 || body.size() != (body.has("options") ? 4 : 3)) throw invalid();
         validateSku(body);
         long sku = catalog.registerSku(merchant, productId, body.get("code").textValue(),
-                body.get("unitPrice").decimalValue(), body.get("currency").textValue());
+                body.get("unitPrice").decimalValue(), body.get("currency").textValue(), options(body));
         return ApiResponse.success(new TenantCatalogApplication.Created(Long.toString(productId), Long.toString(sku)));
     }
 
@@ -76,6 +78,18 @@ class MerchantRegistrationController {
                 || !quantity.canConvertToLong() || quantity.longValue() < 0) throw invalid();
         if (!balances.open(merchant, storeId, skuId, quantity.longValue())) throw invalid();
         return ResponseEntity.noContent().build();
+    }
+
+    private static Map<String, String> options(JsonNode body) {
+        if (!body.has("options")) return Map.of();
+        var node = body.get("options");
+        if (!node.isObject() || node.size() > 8) throw invalid();
+        Map<String, String> options = new HashMap<>();
+        node.fields().forEachRemaining(entry -> {
+            if (!entry.getValue().isTextual()) throw invalid();
+            options.put(entry.getKey(), entry.getValue().textValue());
+        });
+        return options;
     }
 
     private static void validateSku(JsonNode body) {

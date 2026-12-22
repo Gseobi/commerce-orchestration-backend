@@ -29,3 +29,12 @@ test('encode terms, preserve cursor and reject invalid responses', async () => {
   }
   await assert.rejects(searchCatalog('5', '', skuId, async () => ({ success: true, data })))
 })
+
+test('normalize options, ignore empty rows and reject duplicate names or incomplete pairs', async () => {
+  const { skuOptions } = await import('../src/catalog.ts')
+  assert.deepEqual(skuOptions([[' 색상 ', ' 검정 '], ['', '']]), { 색상: '검정' })
+  assert.throws(() => skuOptions([['색상', '']]))
+  assert.throws(() => skuOptions([['é', '1'], ['e\u0301', '2']]))
+  assert.throws(() => skuOptions([['a', 'x'.repeat(33)]]))
+  assert.throws(() => skuOptions(Array.from({ length: 9 }, (_, i) => [String(i), 'x'])))
+})

@@ -15,14 +15,22 @@ final class MerchantJsonBody {
     private MerchantJsonBody() {}
 
     static JsonNode read(HttpServletRequest request, ObjectMapper mapper) {
+        return read(request, mapper, MAX_BYTES);
+    }
+
+    static JsonNode readCatalog(HttpServletRequest request, ObjectMapper mapper) {
+        return read(request, mapper, 4096);
+    }
+
+    private static JsonNode read(HttpServletRequest request, ObjectMapper mapper, int limit) {
         try {
             String type = request.getContentType();
             if (type == null || !MediaType.APPLICATION_JSON.equalsTypeAndSubtype(MediaType.parseMediaType(type))
-                    || request.getContentLengthLong() > MAX_BYTES) {
+                    || request.getContentLengthLong() > limit) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST);
             }
-            byte[] bytes = request.getInputStream().readNBytes(MAX_BYTES + 1);
-            if (bytes.length > MAX_BYTES) {
+            byte[] bytes = request.getInputStream().readNBytes(limit + 1);
+            if (bytes.length > limit) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST);
             }
             JsonNode input = mapper.readerFor(JsonNode.class)

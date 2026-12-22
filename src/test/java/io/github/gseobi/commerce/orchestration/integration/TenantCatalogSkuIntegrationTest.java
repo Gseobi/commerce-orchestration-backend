@@ -47,6 +47,18 @@ class TenantCatalogSkuIntegrationTest extends TestcontainersIntegrationSupport {
     private PlatformTransactionManager transactionManager;
 
     @Test
+    void firstSkuOptionsAppearInSearchAndDuplicateSetsAreRejected() {
+        long owner = merchant("options-list");
+        var options = Map.of("색상", "검정", "Size", "L");
+        var ids = catalog.createProduct(owner, "Jacket", "BLACK-L", PRICE, "KRW", options);
+        var row = catalog.search(owner, "Jacket", 0).items().getFirst();
+        assertThat(row.options()).isEqualTo(options);
+        assertThat(row.skuId()).isEqualTo(ids.skuId());
+        assertThatThrownBy(() -> catalog.registerSku(owner, Long.parseLong(ids.productId()), "OTHER", PRICE,
+                "KRW", options)).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
     void searchIsTenantScopedLiteralAndPaged() {
         long owner = merchant("catalog-search");
         long other = merchant("catalog-other");
