@@ -35,7 +35,7 @@ class TenantCatalogService implements TenantCatalogApplication, CatalogOrderRead
         }
         merchants.lockActiveMerchant(merchantId);
         var rows = jdbc.sql("""
-                select s.id, p.name, s.sku_code, s.sellable
+                select s.id, s.product_id, p.name, s.sku_code, s.sellable
                 from catalog_skus s join catalog_products p
                   on p.id = s.product_id and p.merchant_id = s.merchant_id
                 where s.merchant_id = :merchant and s.id > :after
@@ -44,16 +44,42 @@ class TenantCatalogService implements TenantCatalogApplication, CatalogOrderRead
                 order by s.id limit 21
                 """)
                 .param("merchant", merchantId).param("after", after).param("term", query.strip())
-                .query((row, index) -> new Item(row.getString("id"), row.getString("name"),
+                .query((row, index) -> new Item(row.getString("id"), row.getString("product_id"), row.getString("name"),
                         row.getString("sku_code"), row.getBoolean("sellable"))).list();
         return rows.size() > 20 ? new Page(rows.subList(0, 20), rows.get(19).skuId()) : new Page(rows, null);
     }
 
     @Override
-    public long registerProduct(long merchantId, String name) {
+    public Created createProduct(long merchantId, String name, String code, BigDecimal price, String currency) {
+        long product = registerProduct(merchantId, name);
+        long sku = registerSku(merchantId, product, code, price, currency);
+        return new Created(Long.toString(product), Long.toString(sku));
+    }
+
+    @Override
+    public void rename(long merchantId, long productId, String previousName, String name) {
+        validateName(name);
+        validateName(previousName);
+        merchants.lockActiveMerchant(merchantId);
+        int changed = jdbc.sql("""
+                update catalog_products set name = :name
+                where merchant_id = :merchant and id = :product and name = :previous
+                """).param("name", name.strip()).param("merchant", merchantId)
+                .param("product", productId).param("previous", previousName).update();
+        if (changed != 1) {
+            throw new BusinessException(ErrorCode.PRODUCT_NAME_CONFLICT);
+        }
+    }
+
+    private static void validateName(String name) {
         if (name == null || name.isBlank() || name.strip().length() > 120 || name.indexOf(0) >= 0) {
             throw new IllegalArgumentException("Product name must contain 1 to 120 characters");
         }
+    }
+
+    @Override
+    public long registerProduct(long merchantId, String name) {
+        validateName(name);
         merchants.lockActiveMerchant(merchantId);
         return jdbc.sql("""
                 insert into catalog_products (merchant_id, name) values (:merchantId, :name) returning id

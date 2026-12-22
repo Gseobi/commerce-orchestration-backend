@@ -71,6 +71,9 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, MerchantRecoveryPolicyController.HISTORY).authenticated()
                 .requestMatchers(HttpMethod.GET, MerchantRecoveryPolicyController.PATH).authenticated()
                 .requestMatchers(HttpMethod.PUT, MerchantRecoveryPolicyController.PATH).authenticated()
+                .requestMatchers(HttpMethod.POST, MerchantRegistrationController.PRODUCTS,
+                        MerchantRegistrationController.SKUS, MerchantRegistrationController.STOCK).authenticated()
+                .requestMatchers(HttpMethod.PUT, MerchantRegistrationController.NAME).authenticated()
                 .requestMatchers(HttpMethod.PUT, MerchantOfferController.PATH).authenticated()
                 .requestMatchers(HttpMethod.GET, MerchantOfferController.PATH, MerchantOfferController.COLLECTION).authenticated()
                 .requestMatchers(HttpMethod.GET, MerchantStockThresholdController.PATH).authenticated()

@@ -3,10 +3,16 @@ package io.github.gseobi.commerce.orchestration.catalog.api;
 import java.math.BigDecimal;
 import java.util.Map;
 
-/** The caller supplies an authorized merchant scope. SKU search and offer management is exposed over HTTP. */
+/** The caller supplies an authorized merchant scope. Registration and updates require write permission. */
 public interface TenantCatalogApplication {
 
-    record Item(String skuId, String name, String code, boolean sellable) {}
+    record Created(String productId, String skuId) {}
+
+    Created createProduct(long merchantId, String name, String code, BigDecimal price, String currency);
+
+    void rename(long merchantId, long productId, String previousName, String name);
+
+    record Item(String skuId, String productId, String name, String code, boolean sellable) {}
 
     record Page(java.util.List<Item> items, String next) {}
 
