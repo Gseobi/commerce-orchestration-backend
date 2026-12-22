@@ -1,0 +1,26 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { availabilityPath, loadBalance, parseBalance } from '../src/inventory.ts'
+
+const scope = { merchant: '9007199254740993', store: '2', sku: '3' }
+const data = { onHand: 8, reserved: 5, available: 3, threshold: null, shortage: false }
+
+test('keep precise tenant IDs and nullable thresholds', async () => {
+  assert.deepEqual(await loadBalance(scope, async path => {
+    assert.equal(path, '/api/merchants/9007199254740993/stores/2/skus/3/availability')
+    return { success: true, data }
+  }), data)
+})
+
+test('reject invalid path segments', () => {
+  for (const sku of ['0', '../4', '-1', '9223372036854775808']) {
+    assert.throws(() => availabilityPath({ ...scope, sku }))
+  }
+})
+
+test('reject failures and inconsistent quantities', () => {
+  assert.throws(() => parseBalance({ success: false, data }))
+  for (const available of [4, '3', -1, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => parseBalance({ success: true, data: { ...data, available } }))
+  }
+})
