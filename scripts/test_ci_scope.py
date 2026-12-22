@@ -4,6 +4,13 @@ from ci_scope import MAIN, TEST, PACKAGE, classify
 
 
 class ScopeTests(unittest.TestCase):
+    def test_frontend_does_not_expand_backend_scope(self):
+        ui = ["frontend/src/main.tsx", ".github/workflows/frontend.yml"]
+        for module in ("catalog", "payment", "inventory", "shipping", "notification"):
+            path = str(MAIN / module / "service/Change.java")
+            self.assertEqual(classify([path, *ui]), classify([path]))
+        self.assertEqual(classify(["build.gradle", *ui])["mode"], "full")
+
     def test_documentation_and_diagrams_skip_gradle(self):
         self.assertEqual(classify(["README.md", "CLAUDE.md", "docs/runbook.md", "docs/diagram.drawio"])["mode"], "docs")
 
