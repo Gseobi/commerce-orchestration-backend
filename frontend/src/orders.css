@@ -16,3 +16,4 @@
   .orders .order-row { grid-template-columns: minmax(0, 1fr) }
   .orders .order-row span:last-child { text-align: left }
 }
+.orders article { overflow-wrap: anywhere }

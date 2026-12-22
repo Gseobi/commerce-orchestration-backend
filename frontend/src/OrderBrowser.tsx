@@ -1,26 +1,61 @@
 import { useState } from 'react'
-import { orderDetail, orderPage, type Order } from './orders'
+import {
+  cancelCreated, financial, orderDetail, orderPage, reservations,
+  type Financial, type Order, type OrderRequest, type Reservation,
+} from './orders'
 import './orders.css'
 
 type Props = {
   merchant: string
   busy: boolean
   run: (action: () => Promise<void>, refresh: boolean) => void
-  request: (path: string) => Promise<unknown>
+  request: OrderRequest
+  invalidateStock: () => void
 }
 
-export function OrderBrowser({ merchant, busy, run, request }: Props) {
+export function OrderBrowser({ merchant, busy, run, request, invalidateStock }: Props) {
   const [page, setPage] = useState<Awaited<ReturnType<typeof orderPage>>>()
   const [detail, setDetail] = useState<Order>()
 
-  function list(before = '0') {
+  const [stock, setStock] = useState<Reservation[]>()
+  const [money, setMoney] = useState<Financial>()
+
+  function clearDetail() {
     setDetail(undefined)
+    setStock(undefined)
+    setMoney(undefined)
+  }
+
+  function show(current: Order) {
+    setDetail(current)
+    setPage(old => old && { ...old, items: old.items.map(o => o.orderId === current.orderId ? current : o) })
+  }
+
+  function list(before = '0') {
+    clearDetail()
     run(async () => setPage(await orderPage(merchant, before, request)), false)
   }
 
   function select(order: Order) {
-    setDetail(undefined)
-    run(async () => setDetail(await orderDetail(merchant, order, request)), false)
+    clearDetail()
+    run(async () => show(await orderDetail(merchant, order, request)), false)
+  }
+
+  function cancel(order: Order) {
+    if (!window.confirm('주문 #' + order.orderId + '을 취소하고 예약 재고를 해제할까요?')) return
+    clearDetail()
+    invalidateStock()
+    run(async () => {
+      let result: Order
+      try {
+        result = await cancelCreated(merchant, order, request)
+      } catch (error) {
+        setPage(undefined)
+        throw error
+      }
+      show(result)
+      setStock(await reservations(merchant, result.orderId, request))
+    }, false)
   }
 
   return <section className="orders" aria-label="가맹점 주문">
@@ -45,7 +80,32 @@ export function OrderBrowser({ merchant, busy, run, request }: Props) {
           <div><dt>현재 상태</dt><dd>{detail.status}</dd></div>
           <div><dt>주문 금액</dt><dd>{detail.totalAmount} {detail.currency}</dd></div>
         </dl>
-        <button onClick={() => setDetail(undefined)}>상세 닫기</button>
+        <div className="line">
+          {detail.status === 'CREATED' && <button disabled={busy} onClick={() => cancel(detail)}>주문 취소</button>}
+          <button disabled={busy} onClick={() => {
+            setStock(undefined)
+            run(async () => setStock(await reservations(merchant, detail.orderId, request)), false)
+          }}>재고 예약 조회</button>
+          <button disabled={busy} onClick={() => {
+            setMoney(undefined)
+            run(async () => {
+              const status = await financial(merchant, detail.orderId, request)
+              if (status.orderStatus !== detail.status) setStock(undefined)
+              show({ ...detail, status: status.orderStatus })
+              setMoney(status)
+            }, false)
+          }}>결제·정산 조회</button>
+          <button disabled={busy} onClick={clearDetail}>상세 닫기</button>
+        </div>
+        {stock && !stock.length && <p>재고 예약 기록이 없습니다.</p>}
+        {stock?.map(row => <p key={row.skuId}>
+          매장 {row.storeId} · SKU {row.skuId} · {row.quantity}개 ·
+          {row.status === 'RELEASED' ? ' 예약 해제' : row.status === 'COMMITTED' ? ' 차감 완료' : ' 예약 중'}
+        </p>)}
+        {money && <dl>
+          <div><dt>내부 결제 상태</dt><dd>{money.paymentStatus ?? '기록 없음'}</dd></div>
+          <div><dt>내부 정산 상태</dt><dd>{money.settlementStatus ?? '기록 없음'}</dd></div>
+        </dl>}
       </article>}
     </div>)}
     {page?.next && <button disabled={busy} onClick={() => list(page.next ?? '0')}>이전 주문 조회</button>}
