@@ -2,7 +2,7 @@
 export function selectedTests(paths, tests) {
   const selected = new Set()
   for (const path of paths) {
-    const match = /^(?:src\/(inventory|catalog|management)\.ts|tests\/(inventory|catalog|management)\.mjs)$/.exec(path)
+    const match = /^(?:src\/(inventory|catalog|management|orders)\.ts|tests\/(inventory|catalog|management|orders)\.mjs)$/.exec(path)
     if (!match) return tests
     const name = (match[1] || match[2]) + '.mjs'
     if (!tests.includes(name)) return tests

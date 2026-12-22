@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
@@ -39,6 +40,13 @@ class MerchantOrderController {
     private final MerchantRequestAccessAdapter access;
     private final TenantOrderQuery orders;
     private final TenantOrderCommands commands;
+
+    @GetMapping(COLLECTION_PATH)
+    ApiResponse<TenantOrderQuery.Page> listOrders(@PathVariable Long merchantId,
+            @RequestParam(defaultValue = "0") long before) {
+        var context = access.authorize(merchantId, MerchantPermission.READ);
+        return ApiResponse.success(orders.listOrders(context.merchantId(), before));
+    }
 
     @GetMapping(PATH)
     ApiResponse<TenantOrderView> getOrder(@PathVariable Long merchantId, @PathVariable Long orderId) {

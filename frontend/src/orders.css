@@ -1,0 +1,18 @@
+.orders .order-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-block: 8px;
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.orders .order-row span { margin: 0 }
+.orders .order-row span:last-child { text-align: right }
+.orders .order-row[aria-expanded=true] { border-color: #214e88 }
+.orders article { background: #f6f7f9; padding: 12px }
+.orders dd { font-size: 16px }
+@media (max-width: 680px) {
+  .orders .order-row { grid-template-columns: minmax(0, 1fr) }
+  .orders .order-row span:last-child { text-align: left }
+}

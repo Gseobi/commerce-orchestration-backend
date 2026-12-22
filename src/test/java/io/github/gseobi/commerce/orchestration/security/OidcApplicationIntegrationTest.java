@@ -742,6 +742,43 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
     }
 
     @Test
+    void merchantOrderListUsesReadPermissionAndAnExclusiveCursor() throws Exception {
+        StoreView shop = store("FIRST");
+        StoreView other = store("SECOND");
+        var viewer = member(shop, "actor-1", MembershipRole.VIEWER);
+        String token = "Bearer " + FIXTURE.token();
+        String path = "/api/merchants/" + shop.merchantId() + "/orders";
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/merchants/" + other.merchantId() + "/orders").header("Authorization", token))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(path).param("before", "-1").header("Authorization", token))
+                .andExpect(status().isBadRequest());
+        long oldest = tenantOrder(shop);
+        long cursor = tenantOrder(shop);
+        for (int i = 0; i < 18; i++) tenantOrder(shop);
+        long newest = tenantOrder(shop);
+        tenantOrder(other);
+        mvc.perform(get(path).header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(jsonPath("$.data.items", org.hamcrest.Matchers.hasSize(20)))
+                .andExpect(jsonPath("$.data.items[0]", org.hamcrest.Matchers.aMapWithSize(4)))
+                .andExpect(jsonPath("$.data.items[0].orderId").value(Long.toString(newest)))
+                .andExpect(jsonPath("$.data.items[0].totalAmount").isString())
+                .andExpect(jsonPath("$.data.items[19].orderId").value(Long.toString(cursor)))
+                .andExpect(jsonPath("$.data.next").value(Long.toString(cursor)));
+        tenantOrder(shop);
+        mvc.perform(get(path).param("before", Long.toString(cursor)).header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items", org.hamcrest.Matchers.hasSize(1)))
+                .andExpect(jsonPath("$.data.items[0].orderId").value(Long.toString(oldest)))
+                .andExpect(jsonPath("$.data.next").doesNotExist());
+        viewer.revoke();
+        memberships.saveAndFlush(viewer);
+        mvc.perform(get(path).header("Authorization", token)).andExpect(status().isForbidden());
+    }
+
+    @Test
     void merchantOrderDetailUsesReadMembershipAndHidesForeignOrLegacyOrders() throws Exception {
         StoreView first = store("FIRST");
         StoreView second = store("SECOND");
@@ -794,8 +831,7 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
                 org.springframework.http.HttpMethod.DELETE)) {
             mvc.perform(request(method, target).header("Authorization", token)).andExpect(status().isForbidden());
         }
-        for (String path : java.util.List.of("/api/orders/1", target + "/extra",
-                "/api/merchants/" + store.merchantId() + "/orders")) {
+        for (String path : java.util.List.of("/api/orders/1", target + "/extra")) {
             mvc.perform(get(path).header("Authorization", token)).andExpect(status().isForbidden());
         }
         for (String path : java.util.List.of(orderPath(store, 0), orderPath(store, -1),

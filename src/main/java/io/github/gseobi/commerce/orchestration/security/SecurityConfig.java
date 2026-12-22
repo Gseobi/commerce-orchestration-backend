@@ -83,7 +83,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.DELETE, MerchantStockThresholdController.PATH).authenticated()
                 .requestMatchers(HttpMethod.GET, MerchantStockShortageController.AVAILABILITY).authenticated()
                 .requestMatchers(HttpMethod.GET, MerchantStockShortageController.PATH).authenticated()
-                .requestMatchers(HttpMethod.GET, MerchantOrderController.PATH).authenticated()
+                .requestMatchers(HttpMethod.GET, MerchantOrderController.PATH, MerchantOrderController.COLLECTION_PATH).authenticated()
                 .requestMatchers(HttpMethod.POST, MerchantOrderController.COLLECTION_PATH).authenticated()
                 .requestMatchers(HttpMethod.POST, MerchantOrderController.CANCEL_PATH).authenticated()
                 .requestMatchers(HttpMethod.POST, MerchantMembershipInvitationController.ACCEPT_PATH).authenticated()

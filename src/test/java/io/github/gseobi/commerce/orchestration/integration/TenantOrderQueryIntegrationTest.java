@@ -34,6 +34,19 @@ class TenantOrderQueryIntegrationTest extends TestcontainersIntegrationSupport {
     @Autowired private OrderWorkflowAccess legacyWorkflow;
 
     @Test
+    void listExcludesLegacyAndOtherMerchantsAndKeepsDecimalPrecision() {
+        long owner = merchant("A");
+        Long order = insertOrder(owner);
+        insertOrder(merchant("B"));
+        insertOrder(null);
+        var result = query.listOrders(owner, 0);
+        assertThat(result.items()).containsExactly(new TenantOrderQuery.Summary(
+                order.toString(), "CREATED", "10.25", "KRW"));
+        assertThat(result.next()).isNull();
+        assertThat(query.listOrders(owner, order).items()).isEmpty();
+    }
+
+    @Test
     void readsOwnedTenantSnapshotWithoutChangingRow() {
         Long owner = merchant("A");
         Long order = insertOrder(owner);
