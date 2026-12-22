@@ -4,3 +4,16 @@
 @media (max-width: 680px) {
   .dashboard dl, .dashboard .buckets { grid-template-columns: minmax(0, 1fr) }
 }
+.dashboard .poll { display: flex; align-items: center; gap: 8px }
+.dashboard .poll input { width: 20px; margin: 0 }
+.dashboard .notices { display: grid; margin-block: 12px }
+.dashboard .notices a { padding-block: 10px; color: #963c17 }
+.trend { overflow-wrap: anywhere }
+.trend ol { padding: 0; list-style: none; max-height: 360px; overflow: auto }
+.trend li { display: grid; grid-template-columns: 105px 1fr 2fr; align-items: center; gap: 8px; padding-block: 6px }
+.trend meter { width: 100%; height: 24px }
+@media (max-width: 680px) {
+  .trend li { grid-template-columns: 96px minmax(0,1fr) }
+  .trend li div { grid-column: 1 / -1 }
+}
+.dashboard .metric { display: block; margin-top: 12px; max-width: 180px }

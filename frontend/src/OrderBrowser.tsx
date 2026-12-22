@@ -58,7 +58,7 @@ export function OrderBrowser({ merchant, busy, run, request, invalidateStock }: 
     }, false)
   }
 
-  return <section className="orders" aria-label="가맹점 주문">
+  return <section id="merchant-orders" className="orders" aria-label="가맹점 주문">
     <div className="line">
       <h2>가맹점 전체 주문</h2>
       <button disabled={busy} onClick={() => list()}>최근 주문 조회</button>
