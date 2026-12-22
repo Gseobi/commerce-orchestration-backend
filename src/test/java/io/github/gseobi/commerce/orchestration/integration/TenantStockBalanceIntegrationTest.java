@@ -11,6 +11,10 @@ import io.github.gseobi.commerce.orchestration.inventory.api.TenantStockBalances
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantApplication;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantRegistrationCommand;
 import io.github.gseobi.commerce.orchestration.merchant.api.StoreRegistrationCommand;
+import io.github.gseobi.commerce.orchestration.inventory.api.StockAdjustments;
+import io.github.gseobi.commerce.orchestration.inventory.api.StockAdjustments.Change;
+import io.github.gseobi.commerce.orchestration.inventory.api.StockAdjustments.Kind;
+import io.github.gseobi.commerce.orchestration.inventory.api.StockAdjustments.Scope;
 import java.math.BigDecimal;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -44,6 +48,30 @@ class TenantStockBalanceIntegrationTest extends TestcontainersIntegrationSupport
 
     @Autowired
     private PlatformTransactionManager transactions;
+
+    @Test
+    void manualChangesRespectReservationsAndReplay(@Autowired StockAdjustments adjustments) {
+        Tenant t = tenant("ADJUST");
+        var scope = new Scope(t.merchant(), t.store(), t.sku());
+        stock.open(t.merchant(), t.store(), t.sku(), 10);
+        jdbc.update("update inventory_stock_balances set reserved=4 where merchant_id=? and store_id=? and sku_id=?",
+                t.merchant(), t.store(), t.sku());
+        var receipt = new Change("R1", Kind.IN, 3, 10);
+        adjustments.apply(scope, "operator", receipt);
+        adjustments.apply(scope, "operator", new Change("R2", Kind.OUT, 2, 13));
+        adjustments.apply(scope, "operator", receipt);
+        assertThatThrownBy(() -> adjustments.apply(scope, "operator", new Change("R1", Kind.IN, 2, 11)))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> adjustments.apply(scope, "operator", new Change("R3", Kind.COUNT, 3, 11)))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> adjustments.apply(scope, "operator", new Change("R4", Kind.OUT, 1, 13)))
+                .isInstanceOf(BusinessException.class);
+        adjustments.apply(scope, "operator", new Change("R5", Kind.COUNT, 4, 11));
+        assertThat(stock.find(t.merchant(), t.store(), t.sku())).contains(new StockBalance(4, 4));
+        var rows = adjustments.history(scope, 0);
+        assertThat(rows).extracting(StockAdjustments.Entry::reference).containsExactly("R5", "R2", "R1");
+        assertThat(adjustments.history(scope, Long.parseLong(rows.get(1).id()))).hasSize(1);
+    }
 
     @Test
     void opensAStoreBalanceOnlyOnceAndKeepsOtherStoresEmpty() {

@@ -329,7 +329,16 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
                 .content("{\"initialOnHand\":5}")).andExpect(status().isNoContent());
         mvc.perform(post(stock).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"initialOnHand\":9}")).andExpect(status().isBadRequest());
-        assertThat(balances.find(merchant, shop.id(), Long.parseLong(item.skuId())).orElseThrow().onHand()).isEqualTo(5);
+        String changes = path(shop) + "/skus/" + item.skuId() + "/adjustments";
+        String adjustment = """
+                {"reference":"IN-1","kind":"IN","quantity":2,"expected":5}
+                """;
+        mvc.perform(post(changes).header("Authorization", viewer).contentType(MediaType.APPLICATION_JSON)
+                .content(adjustment)).andExpect(status().isForbidden());
+        mvc.perform(post(changes).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON)
+                .content(adjustment)).andExpect(status().isNoContent());
+        mvc.perform(get(changes).header("Authorization", viewer)).andExpect(status().isOk());
+        assertThat(balances.find(merchant, shop.id(), Long.parseLong(item.skuId())).orElseThrow().onHand()).isEqualTo(7);
     }
 
     @Test
