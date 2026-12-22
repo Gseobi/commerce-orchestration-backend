@@ -43,3 +43,7 @@ strong, dl div:first-child dd { color: #214e88 }
 .results { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; margin-block: 12px }
 .results button { text-align: left; overflow-wrap: anywhere }
 section + form { margin-top: 16px }
+fieldset { min-width: 0; margin: 24px 0; padding: 16px; border: 1px solid #bcc7d6; background: white }
+fieldset h2 { margin-block: 20px 12px }
+fieldset form { grid-template-columns: repeat(auto-fit,minmax(min(100%, 190px),1fr)); margin: 16px 0 }
+summary { cursor: pointer; padding-block: 12px; color: #214e88 }

@@ -41,4 +41,27 @@ frontend에서 `npm test`와 `npm run build`로 계약 테스트, 타입 검사�
 
 매장 연결 후 상품 검색을 누릅니다. 빈 검색어는 전체 SKU를 대상으로 하며 상품명 또는 SKU 코드의 일부를 최대 120자로 입력할 수 있습니다. 판매 중지 상품도 포함합니다. 첫 요청은 after=0, 이후에는 응답의 next 문자열을 전달합니다. SKU 번호 오름차순으로 최대 20건을 반환하며 다음 페이지가 없으면 next는 null입니다.
 
-목록은 가맹점 단위입니다. 상품을 선택하면 SKU ID가 채워지고 조회를 누르면 연결된 매장의 수량을 확인합니다. 해당 매장에 재고가 등록되지 않은 SKU도 목록에 나올 수 있습니다. 상품 등록과 수정 화면은 포함하지 않습니다.
+목록은 가맹점 단위입니다. 상품을 선택하면 SKU ID가 채워지고 조회를 누르면 연결된 매장의 수량을 확인합니다. 해당 매장에 재고가 등록되지 않은 SKU도 목록에 나올 수 있습니다. 상품 등록과 수정은 아래 관리 절차를 따릅니다.
+
+## 상품 및 매장 재고 관리
+
+API 조회 탭에서 매장에 연결합니다. 실제 쓰기는 가맹점 WRITE 권한이 필요하며 데모 탭에서는 서버에 저장하지 않습니다. 인증 게이트웨이는 쓰기 메서드를 지원해야 하며 쿠키 기반 세션을 사용하면 서버에서 요청 출처와 CSRF 방어를 적용해야 합니다.
+
+1. 신규 상품 등록을 열고 상품명, SKU 코드, 판매가와 통화를 입력합니다. SKU 코드는 영문 대문자·숫자·하이픈 1~64자입니다. 웹 판매가는 양수이고 정수부 12자리, 소수부 2자리까지입니다. 첫 SKU 생성 실패 시 상품도 저장되지 않습니다.
+2. 상품을 검색하고 SKU를 선택합니다. 상품명 변경은 해당 상품의 모든 SKU에 적용됩니다. 추가 SKU는 현재 상품에 새 코드를 부여합니다. 옵션 편집은 지원하지 않습니다.
+3. 판매 조건 불러오기로 현재 판매가와 판매 상태를 가져옵니다. 가격과 판매 여부를 수정하면 현재 통화와 조회한 버전을 함께 보냅니다. 다른 작업자가 먼저 변경했다면 다시 불러옵니다.
+4. 선택한 매장에서 최초 보유 수량을 한 번 등록합니다. 이미 등록된 잔액은 덮어쓰지 않습니다. 부족 기준은 0 이상으로 저장하거나 별도로 해제합니다. 기존 부족 이력은 유지됩니다.
+5. 저장 후 상품 또는 재고를 다시 조회합니다. 응답이 끊기면 재전송 전에 먼저 조회합니다. 매장 변경과 접근 거부 시 선택 목록을 비웁니다.
+
+아래 경로는 /api/merchants/{merchantId} 기준입니다.
+
+| 메서드 | 경로 | 요청 필드 |
+|---|---|---|
+| POST | /catalog/products | name, code, unitPrice, currency |
+| POST | /catalog/products/{productId}/skus | code, unitPrice, currency |
+| PUT | /catalog/products/{productId}/name | previousName, name |
+| GET, PUT | /catalog/skus/{skuId}/offer | PUT 요청에 version, unitPrice, currency, sellable |
+| POST | /stores/{storeId}/skus/{skuId}/balance | initialOnHand |
+| GET, PUT, DELETE | /stores/{storeId}/skus/{skuId}/shortage-threshold | PUT 요청에 threshold |
+
+상품과 SKU 생성 결과는 productId와 skuId를 문자열로 제공합니다. 상품명 변경은 이전 이름이 일치해야 하며, 재고 등록은 상품 등록과 별도 요청입니다.

@@ -19,7 +19,7 @@ test('match names and SKU with stock filters', () => {
 test('encode terms, preserve cursor and reject invalid responses', async () => {
   const { searchCatalog } = await import('../src/catalog.ts')
   const skuId = '9007199254740993'
-  const data = { items: [{ skuId, code: 'A', name: 'Bag', sellable: true }], next: skuId }
+  const data = { items: [{ productId: '3', skuId, code: 'A', name: 'Bag', sellable: true }], next: skuId }
   assert.deepEqual(await searchCatalog('5', 'A&B', '2', async path => {
     assert.equal(path, '/api/merchants/5/catalog/skus?q=A%26B&after=2')
     return { success: true, data }

@@ -3,6 +3,7 @@ import { filterProducts, searchCatalog, type Page, type StockFilter } from './ca
 import { useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { connectStore, loadBalance, type Balance, type Scope } from './inventory'
+import { Management } from './ProductManager'
 import './style.css'
 
 const samples = [
@@ -13,18 +14,24 @@ const samples = [
 
 class AccessError extends Error {}
 
-async function request(path: string) {
+async function request(path: string, method = 'GET', body?: object) {
   const response = await fetch(path, {
     cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000),
-    headers: { Accept: 'application/json' },
+    method, body: body ? JSON.stringify(body) : undefined,
+    headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
   })
+  if (response.status === 204 && method !== 'GET') return
+  if (response.status === 409) throw Error('다른 변경이 있습니다. 다시 조회하세요.')
+  if (response.status === 400) throw Error('입력값 또는 중복 등록 여부를 확인하세요.')
   if (response.status === 401) throw new AccessError('로그인이 필요합니다.')
   if (response.status === 403) throw new AccessError('가맹점 조회 권한이 없습니다.')
   if (response.status === 404) throw Error('매장 또는 재고를 찾을 수 없습니다.')
   if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
     throw Error('API 연결 설정을 확인해 주세요.')
   }
-  return response.json()
+  const result = await response.json()
+  if (method !== 'GET' && result?.success !== true) throw Error('저장 결과를 다시 조회하세요.')
+  return result
 }
 
 function Summary({ balance: b, title }: { balance: Balance; title: string }) {
@@ -58,6 +65,29 @@ function Lookup() {
   function clearCatalog() {
     setTerm('')
     setPage(undefined)
+  }
+
+  async function manage(action: () => Promise<void>, refresh: boolean) {
+    setBusy(true)
+    setMessage('')
+    try {
+      await action()
+      if (refresh) {
+        setPage(undefined)
+        setBalance(undefined)
+        setMessage('저장했습니다. 상품 또는 재고를 다시 조회하세요.')
+      }
+    } catch (error) {
+      if (error instanceof AccessError) {
+        clearCatalog()
+        setStoreName('')
+        setBalance(undefined)
+      }
+      setMessage(error instanceof AccessError || (error instanceof Error && error.constructor === Error)
+        ? error.message : '결과를 확인하지 못했습니다. 재시도 전에 다시 조회하세요.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function search(after = '0') {
@@ -152,6 +182,9 @@ function Lookup() {
         </label>)}
       <button disabled={busy}>{storeName ? '조회' : '매장 연결'}</button>
     </form>
+    {storeName && <Management key={scope.sku + ':' + Boolean(page)} scope={scope}
+      item={page?.items.find(item => item.skuId === scope.sku)}
+      request={request} busy={busy} run={manage} />}
     <div role="status">{message}</div>
     {balance && <Summary title={`SKU ${scope.sku}`} balance={balance} />}
   </>
