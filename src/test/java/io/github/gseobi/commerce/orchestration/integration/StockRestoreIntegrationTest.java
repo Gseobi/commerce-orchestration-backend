@@ -3,7 +3,11 @@ package io.github.gseobi.commerce.orchestration.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -120,14 +124,7 @@ class StockRestoreIntegrationTest {
         if (dashboard) {
             seedV44Recovery(original);
         }
-        String dump = "/tmp/stock-" + version + ".dump";
-        run("pg_dump", "-U", DB.getUsername(), "-Fc", "-f", dump, sourceName);
-        run("createdb", "-U", DB.getUsername(), targetName);
-        long restoreStart = System.nanoTime();
-        run("pg_restore", "-U", DB.getUsername(), "--exit-on-error", "--single-transaction",
-                "-d", targetName, dump);
-
-        long restoreMillis = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - restoreStart);
+        var baseline = restore(sourceName, targetName, dashboard);
         var restored = new JdbcTemplate(database(targetName));
         assertThat(restored.queryForObject("""
                 select version from flyway_schema_history where success order by installed_rank desc limit 1
@@ -220,7 +217,80 @@ class StockRestoreIntegrationTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(restored.queryForObject("select status from stock_shortage_notification_inbox", String.class))
                 .isEqualTo("REVIEW");
-        System.out.printf("V%s pg_restore_ms=%d verified_tables=%d%n", version, restoreMillis, tables.size());
+        System.out.printf("V%s pg_restore_ms=%d verified_tables=%d%n", version, baseline.restoreMillis(), tables.size());
+        if (dashboard) {
+            compareQueueLoads(original, sourceName, baseline);
+        }
+    }
+
+    private static void compareQueueLoads(JdbcTemplate original, String sourceName, Sample baseline) throws Exception {
+        // Reuse the migrated V44 source. Only the pending failure backlog grows.
+        int extraRows = 10_000;
+        assertThat(original.update("""
+                insert into tenant_consumer_failures(topic, partition_id, record_offset, failure_type)
+                select 'restore-load', 0, n, 'Synthetic' from generate_series(1, ?) as series(n)
+                """, extraRows)).isEqualTo(extraRows);
+        String target = "restored_v44_backlog";
+        var loaded = restore(sourceName, target, true);
+        var restored = new JdbcTemplate(database(target));
+        String pending = """
+                select record_offset from pending_consumer_failures
+                where topic = 'restore-load' and partition_id = 0 order by record_offset
+                """;
+        var expected = original.queryForList(pending, Long.class);
+        assertThat(expected).hasSize(extraRows);
+        assertThat(restored.queryForList(pending, Long.class)).isEqualTo(expected);
+        assertThat(restored.queryForObject("select count(*) from pending_consumer_failures", Long.class))
+                .isEqualTo(extraRows + 1L);
+        verifyV44Recovery(restored);
+
+        String report = """
+                ### V44 isolated restore (one sample per load)
+
+                | Pending failures | Archive bytes | pg_dump ms | pg_restore ms | Non-loopback TX bytes during restore |
+                |---:|---:|---:|---:|---:|
+                """ + baseline.row(1) + loaded.row(extraRows + 1);
+        System.out.println(report);
+        String summary = System.getenv("GITHUB_STEP_SUMMARY");
+        if (summary != null && !summary.isBlank()) {
+            Files.writeString(Path.of(summary), report, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        }
+    }
+
+    private record Sample(long bytes, long dumpMillis, long restoreMillis, long transmitted) {
+        String row(int pending) {
+            return "| %d | %d | %d | %d | %d |%n".formatted(pending, bytes, dumpMillis, restoreMillis, transmitted);
+        }
+    }
+
+    private static Sample restore(String source, String target, boolean measureNetwork) throws Exception {
+        String dump = "/tmp/" + target + ".dump";
+        long dumpStart = System.nanoTime();
+        run("pg_dump", "-U", DB.getUsername(), "-Fc", "-f", dump, source);
+        long dumpMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - dumpStart);
+        run("createdb", "-U", DB.getUsername(), target);
+        long before = measureNetwork ? transmittedBytes() : 0;
+        long restoreStart = System.nanoTime();
+        run("pg_restore", "-U", DB.getUsername(), "--exit-on-error", "--single-transaction", "-d", target, dump);
+        long restoreMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - restoreStart);
+        long transmitted = measureNetwork ? transmittedBytes() - before : 0;
+        long bytes = measureNetwork ? Long.parseLong(run("stat", "-c", "%s", dump).trim()) : 0;
+        if (measureNetwork) {
+            assertThat(bytes).isPositive();
+            assertThat(dumpMillis).isPositive();
+            assertThat(restoreMillis).isPositive();
+            assertThat(transmitted).isNotNegative();
+        }
+        return new Sample(bytes, dumpMillis, restoreMillis, transmitted);
+    }
+
+    // Container-wide TX includes background traffic. It cannot identify a provider or prove delivery.
+    private static long transmittedBytes() throws Exception {
+        String counter = """
+                NR > 2 && $1 != "lo:" { total += $10; n++ }
+                END { if (!n) exit 1; printf "%.0f", total }
+                """;
+        return Long.parseLong(run("awk", counter, "/proc/net/dev").trim());
     }
 
     private static void seedV44Recovery(JdbcTemplate db) {
@@ -291,9 +361,10 @@ class StockRestoreIntegrationTest {
                 DB.getUsername(), DB.getPassword());
     }
 
-    private static void run(String... command) throws Exception {
+    private static String run(String... command) throws Exception {
         var result = DB.execInContainer(command);
         assertThat(result.getExitCode()).as("%s: %s", command[0], result.getStderr()).isZero();
+        return result.getStdout();
     }
 
     private static void seed(JdbcTemplate isolated) {
