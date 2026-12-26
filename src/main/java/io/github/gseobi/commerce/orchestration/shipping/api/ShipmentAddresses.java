@@ -14,6 +14,9 @@ public interface ShipmentAddresses {
 
     void store(Snapshot snapshot, String trustedActor, byte[] address) throws GeneralSecurityException;
 
+    /** Rotate the wrapping key without changing the address version or extending retention. */
+    void rotateWrappingKey(Snapshot snapshot, String trustedActor) throws GeneralSecurityException;
+
     /** Caller must discard and clear plaintext after use. */
     byte[] open(Snapshot snapshot, String trustedActor) throws GeneralSecurityException;
 }

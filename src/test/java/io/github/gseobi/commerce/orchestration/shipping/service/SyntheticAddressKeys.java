@@ -1,37 +1,68 @@
 package io.github.gseobi.commerce.orchestration.shipping.service;
 
 import java.security.GeneralSecurityException;
+import java.time.Instant;
+import java.util.HashMap;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 public final class SyntheticAddressKeys implements AddressCipher.Keys {
     private record Key(AddressCipher.Scope scope, UUID reference) {}
-    private final ConcurrentHashMap<Key, SecretKey> keys = new ConcurrentHashMap<>();
+    private record Wrapped(SecretKey wrappingKey, byte[] bytes, Instant expiresAt, String rotatedBy) {
+        AddressCipher.ResolvedKey unwrap() throws GeneralSecurityException {
+            Cipher cipher = Cipher.getInstance("AESWrap");
+            cipher.init(Cipher.UNWRAP_MODE, wrappingKey);
+            return new AddressCipher.ResolvedKey(
+                    (SecretKey) cipher.unwrap(bytes, "AES", Cipher.SECRET_KEY), expiresAt);
+        }
+    }
 
+    private final HashMap<Key, Wrapped> keys = new HashMap<>();
     private final ThreadLocal<Runnable> nextResolution = new ThreadLocal<>();
+    private SecretKey current;
 
     public void onNextResolution(Runnable event) {
         nextResolution.set(event);
     }
 
-    @Override
-    public UUID allocate(AddressCipher.Scope scope) throws GeneralSecurityException {
-        requireNoTransaction();
-        var ref = UUID.randomUUID();
-        keys.put(new Key(scope, ref), KeyGenerator.getInstance("AES").generateKey());
-        return ref;
+    public synchronized void advanceWrappingKey() throws GeneralSecurityException {
+        current = KeyGenerator.getInstance("AES").generateKey();
+    }
+
+    private Wrapped wrap(SecretKey key, Instant expiresAt, String actor) throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance("AESWrap");
+        cipher.init(Cipher.WRAP_MODE, current);
+        return new Wrapped(current, cipher.wrap(key), expiresAt, actor);
     }
 
     @Override
-    public SecretKey resolve(AddressCipher.Scope scope, UUID reference) throws GeneralSecurityException {
+    public synchronized UUID allocate(AddressCipher.Scope scope) throws GeneralSecurityException {
         requireNoTransaction();
-        var key = keys.get(new Key(scope, reference));
-        if (key == null) {
-            throw new GeneralSecurityException("Missing test key");
+        if (current == null) {
+            advanceWrappingKey();
         }
+        var ref = UUID.randomUUID();
+        keys.put(new Key(scope, ref), wrap(KeyGenerator.getInstance("AES").generateKey(),
+                Instant.now().plusSeconds(3600), null));
+        return ref;
+    }
+
+    private synchronized Wrapped lookup(Key key) throws GeneralSecurityException {
+        requireNoTransaction();
+        var wrapped = keys.get(key);
+        if (wrapped == null || !Instant.now().isBefore(wrapped.expiresAt())) {
+            throw new GeneralSecurityException("Missing or expired test key");
+        }
+        return wrapped;
+    }
+
+    @Override
+    public AddressCipher.ResolvedKey resolve(AddressCipher.Scope scope, UUID reference)
+            throws GeneralSecurityException {
+        var key = lookup(new Key(scope, reference)).unwrap();
         Runnable event = nextResolution.get();
         nextResolution.remove();
         if (event != null) {
@@ -41,12 +72,32 @@ public final class SyntheticAddressKeys implements AddressCipher.Keys {
     }
 
     @Override
-    public void discardUnused(AddressCipher.Scope scope, UUID reference) {
+    public synchronized void rewrap(AddressCipher.Scope scope, UUID reference, String actor)
+            throws GeneralSecurityException {
+        var key = new Key(scope, reference);
+        var previous = lookup(key);
+        if (!previous.wrappingKey().equals(current)) {
+            keys.put(key, wrap(previous.unwrap().key(), previous.expiresAt(), actor));
+        }
+    }
+
+    public synchronized String rotatedBy(UUID reference) {
+        return keys.entrySet().stream().filter(e -> e.getKey().reference().equals(reference))
+                .findFirst().orElseThrow().getValue().rotatedBy();
+    }
+
+    public synchronized void expire(UUID reference) {
+        keys.replaceAll((key, value) -> key.reference().equals(reference)
+                ? new Wrapped(value.wrappingKey(), value.bytes(), Instant.EPOCH, value.rotatedBy()) : value);
+    }
+
+    @Override
+    public synchronized void discardUnused(AddressCipher.Scope scope, UUID reference) {
         requireNoTransaction();
         keys.remove(new Key(scope, reference));
     }
 
-    public int retainedCount() {
+    public synchronized int retainedCount() {
         return keys.size();
     }
 

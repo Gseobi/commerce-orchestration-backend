@@ -264,6 +264,47 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
     }
 
     @Test
+    void rewrapPreservesSnapshotAndRestoringTheRowDoesNotReviveExpiredKeys(
+            @Autowired SyntheticAddressKeys keys, @Autowired ShipmentAddresses addresses,
+            @Autowired ShipmentPreparation shipping, @Autowired MerchantMembershipRepository memberships) throws Exception {
+        var payment = preparedLine().payment();
+        long merchant = payment.merchant();
+        memberships.saveAndFlush(new MerchantMembership(merchant, "operator", MembershipRole.OPERATOR));
+        memberships.saveAndFlush(new MerchantMembership(merchant, "viewer", MembershipRole.VIEWER));
+        when(verifier.verify(any())).thenAnswer(invocation ->
+                Optional.of(new Evidence(invocation.getArgument(0), "fixture-rewrap")));
+        confirm(payment);
+        long shipment = shipping.prepare(merchant, "operator", payment.order(), UUID.randomUUID()).shipmentId();
+        var scope = new ShipmentAddresses.Snapshot(merchant, payment.order(), shipment, 1);
+        byte[] address = {1, 2, 3};
+        addresses.store(scope, "operator", address);
+        String snapshot = "select key_ref, nonce, ciphertext from tenant_shipment_addresses where shipment_id = ?";
+        var backup = jdbc.queryForMap(snapshot, shipment);
+        UUID ref = (UUID) backup.get("key_ref");
+        keys.advanceWrappingKey();
+        assertThatThrownBy(() -> addresses.rotateWrappingKey(scope, "viewer")).isInstanceOf(BusinessException.class);
+        assertThat(keys.rotatedBy(ref)).isNull();
+        addresses.rotateWrappingKey(scope, "operator");
+        addresses.rotateWrappingKey(scope, "operator");
+        assertThat(keys.rotatedBy(ref)).isEqualTo("operator");
+        assertThat(addresses.open(scope, "operator")).isEqualTo(address);
+        var current = jdbc.queryForMap(snapshot, shipment);
+        assertThat(current.get("key_ref")).isEqualTo(ref);
+        assertThat((byte[]) current.get("ciphertext")).isEqualTo((byte[]) backup.get("ciphertext"));
+        keys.expire(ref);
+        assertThat(jdbc.update("delete from tenant_shipment_addresses where key_ref = ?", ref)).isOne();
+        jdbc.update("""
+                insert into tenant_shipment_addresses
+                    (merchant_id, order_id, shipment_id, address_version, key_ref, nonce, ciphertext)
+                values (?, ?, ?, 1, ?, ?, ?)
+                """, merchant, payment.order(), shipment, ref, backup.get("nonce"), backup.get("ciphertext"));
+        assertThatThrownBy(() -> addresses.open(scope, "operator"))
+                .isInstanceOf(java.security.GeneralSecurityException.class);
+        assertThatThrownBy(() -> addresses.rotateWrappingKey(scope, "operator"))
+                .isInstanceOf(java.security.GeneralSecurityException.class);
+    }
+
+    @Test
     void addressDisclosureRechecksChangesCommittedDuringKeyResolution(@Autowired SyntheticAddressKeys keys,
             @Autowired ShipmentAddresses addresses, @Autowired ShipmentPreparation shipping,
             @Autowired MerchantMembershipRepository memberships) throws Exception {

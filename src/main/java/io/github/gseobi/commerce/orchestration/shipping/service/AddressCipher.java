@@ -3,6 +3,8 @@ package io.github.gseobi.commerce.orchestration.shipping.service;
 import java.nio.ByteBuffer;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.UUID;
 import javax.crypto.Cipher;
@@ -18,7 +20,26 @@ final class AddressCipher {
         UUID allocate(Scope scope) throws GeneralSecurityException;
         // Idempotent. Only discard a fresh allocation owned by this scope and attempt.
         void discardUnused(Scope scope, UUID reference) throws GeneralSecurityException;
-        SecretKey resolve(Scope scope, UUID reference) throws GeneralSecurityException;
+        // Resolve only active keys. The absolute expiry must survive a shipment DB restore.
+        ResolvedKey resolve(Scope scope, UUID reference) throws GeneralSecurityException;
+        // Atomically rewrap under the current KEK and audit the trusted actor. Reject expired or
+        // destroyed keys, preserve the expiry and reference, and tolerate retries on the same KEK.
+        void rewrap(Scope scope, UUID reference, String actor) throws GeneralSecurityException;
+    }
+
+    record ResolvedKey(SecretKey key, Instant expiresAt) {
+        ResolvedKey {
+            Objects.requireNonNull(key);
+            Objects.requireNonNull(expiresAt);
+        }
+
+        void requireActive() throws GeneralSecurityException {
+            if (!Instant.now().isBefore(expiresAt)) {
+                throw new GeneralSecurityException("Address key expired");
+            }
+        }
+
+        @Override public String toString() { return "ResolvedKey[redacted]"; }
     }
 
     record Scope(long merchantId, long shipmentId, long addressVersion) {
@@ -66,7 +87,8 @@ final class AddressCipher {
         try {
             byte[] nonce = new byte[12];
             random.nextBytes(nonce);
-            return new Envelope(key, nonce, cipher(Cipher.ENCRYPT_MODE, scope, key, nonce).doFinal(address));
+            var resolved = keys.resolve(scope, key);
+            return new Envelope(key, nonce, cipher(Cipher.ENCRYPT_MODE, scope, key, nonce, resolved).doFinal(address));
         } catch (GeneralSecurityException | RuntimeException failure) {
             discardUnused(scope, key, failure);
             throw failure;
@@ -84,12 +106,28 @@ final class AddressCipher {
     }
 
     byte[] open(Scope scope, Envelope envelope) throws GeneralSecurityException {
-        return cipher(Cipher.DECRYPT_MODE, scope, envelope.keyRef(), envelope.nonce()).doFinal(envelope.ciphertext());
+        return open(scope, envelope, () -> {});
     }
 
-    private Cipher cipher(int mode, Scope scope, UUID key, byte[] nonce) throws GeneralSecurityException {
+    byte[] open(Scope scope, Envelope envelope, Runnable verifyDisclosure) throws GeneralSecurityException {
+        var resolved = keys.resolve(scope, envelope.keyRef());
+        byte[] plaintext = cipher(Cipher.DECRYPT_MODE, scope, envelope.keyRef(), envelope.nonce(), resolved)
+                .doFinal(envelope.ciphertext());
+        try {
+            verifyDisclosure.run();
+            resolved.requireActive();
+            return plaintext;
+        } catch (GeneralSecurityException | RuntimeException | Error rejected) {
+            Arrays.fill(plaintext, (byte) 0);
+            throw rejected;
+        }
+    }
+
+    private Cipher cipher(int mode, Scope scope, UUID key, byte[] nonce, ResolvedKey resolved)
+            throws GeneralSecurityException {
+        resolved.requireActive();
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(mode, keys.resolve(scope, key), new GCMParameterSpec(128, nonce));
+        cipher.init(mode, resolved.key(), new GCMParameterSpec(128, nonce));
         cipher.updateAAD(scope.aad(key));
         return cipher;
     }
