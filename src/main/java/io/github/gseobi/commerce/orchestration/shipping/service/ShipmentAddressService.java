@@ -6,6 +6,7 @@ import io.github.gseobi.commerce.orchestration.merchant.api.MerchantAccessApplic
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantPermission;
 import io.github.gseobi.commerce.orchestration.shipping.api.ShipmentAddresses;
 import java.security.GeneralSecurityException;
+import java.util.Arrays;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
@@ -74,7 +75,29 @@ class ShipmentAddressService implements ShipmentAddresses {
             audit(s, actor, "OPEN_REQUESTED");
             return stored;
         });
-        return cipher().open(scope(s), envelope);
+        // Key resolution must not hold a DB lock. Recheck after that gap before disclosing bytes.
+        byte[] plaintext = cipher().open(scope(s), envelope);
+        try {
+            transactions.executeWithoutResult(tx -> verifyDisclosure(s, actor, envelope));
+            return plaintext;
+        } catch (RuntimeException | Error rejected) {
+            Arrays.fill(plaintext, (byte) 0);
+            throw rejected;
+        }
+    }
+
+    private void verifyDisclosure(Snapshot s, String actor, AddressCipher.Envelope envelope) {
+        authorize(s, actor, false);
+        var matches = jdbc.queryForList("""
+                select 1 from tenant_shipment_addresses
+                where merchant_id = ? and order_id = ? and shipment_id = ? and address_version = ?
+                  and key_ref = ? and nonce = ? and ciphertext = ?
+                for share
+                """, Integer.class, s.merchantId(), s.orderId(), s.shipmentId(), s.version(),
+                envelope.keyRef(), envelope.nonce(), envelope.ciphertext());
+        if (matches.isEmpty()) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE);
+        }
     }
 
     private AddressCipher cipher() throws GeneralSecurityException {
