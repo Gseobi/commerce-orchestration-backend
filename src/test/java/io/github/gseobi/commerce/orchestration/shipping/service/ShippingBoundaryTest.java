@@ -29,11 +29,15 @@ class ShippingBoundaryTest {
                 known.remove(reference);
             }
 
-            public SecretKey resolve(AddressCipher.Scope scope, UUID reference) throws GeneralSecurityException {
+            public void rewrap(AddressCipher.Scope scope, UUID reference, String actor) {
+                throw new UnsupportedOperationException();
+            }
+
+            public AddressCipher.ResolvedKey resolve(AddressCipher.Scope scope, UUID reference) throws GeneralSecurityException {
                 if (!known.containsKey(reference)) {
                     throw new GeneralSecurityException("Unavailable key");
                 }
-                return known.get(reference);
+                return new AddressCipher.ResolvedKey(known.get(reference), java.time.Instant.MAX);
             }
         });
         var scope = new AddressCipher.Scope(1, 2, 3);
@@ -56,6 +60,21 @@ class ShippingBoundaryTest {
         assertThat(cipher.open(scope, first)).isEqualTo(data);
         known.remove(first.keyRef());
         assertThatThrownBy(() -> cipher.open(scope, first)).isInstanceOf(GeneralSecurityException.class);
+    }
+
+    @Test
+    void rejectsExpiredProviderResponseEvenIfItIncludesTheCorrectKey() throws Exception {
+        var keys = org.mockito.Mockito.mock(AddressCipher.Keys.class);
+        var scope = new AddressCipher.Scope(1, 2, 3);
+        var ref = UUID.randomUUID();
+        var key = KeyGenerator.getInstance("AES").generateKey();
+        org.mockito.Mockito.when(keys.allocate(scope)).thenReturn(ref);
+        org.mockito.Mockito.when(keys.resolve(scope, ref))
+                .thenReturn(new AddressCipher.ResolvedKey(key, java.time.Instant.MAX))
+                .thenReturn(new AddressCipher.ResolvedKey(key, java.time.Instant.EPOCH));
+        var cipher = new AddressCipher(keys);
+        var envelope = cipher.seal(scope, new byte[]{1});
+        assertThatThrownBy(() -> cipher.open(scope, envelope)).isInstanceOf(GeneralSecurityException.class);
     }
 
     @Test

@@ -6,7 +6,6 @@ import io.github.gseobi.commerce.orchestration.merchant.api.MerchantAccessApplic
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantPermission;
 import io.github.gseobi.commerce.orchestration.shipping.api.ShipmentAddresses;
 import java.security.GeneralSecurityException;
-import java.util.Arrays;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
@@ -76,14 +75,23 @@ class ShipmentAddressService implements ShipmentAddresses {
             return stored;
         });
         // Key resolution must not hold a DB lock. Recheck after that gap before disclosing bytes.
-        byte[] plaintext = cipher().open(scope(s), envelope);
-        try {
-            transactions.executeWithoutResult(tx -> verifyDisclosure(s, actor, envelope));
-            return plaintext;
-        } catch (RuntimeException | Error rejected) {
-            Arrays.fill(plaintext, (byte) 0);
-            throw rejected;
-        }
+        return cipher().open(scope(s), envelope,
+                () -> transactions.executeWithoutResult(tx -> verifyDisclosure(s, actor, envelope)));
+    }
+
+    @Override
+    public void rotateWrappingKey(Snapshot s, String actor) throws GeneralSecurityException {
+        UUID reference = transactions.execute(tx -> {
+            authorize(s, actor, true);
+            return jdbc.queryForList("""
+                    select key_ref from tenant_shipment_addresses
+                    where merchant_id = ? and order_id = ? and shipment_id = ? and address_version = ?
+                    for share
+                    """, UUID.class, s.merchantId(), s.orderId(), s.shipmentId(), s.version())
+                    .stream().findFirst().orElseThrow(() -> new BusinessException(ErrorCode.INVALID_ORDER_STATE));
+        });
+        // No address plaintext or data key crosses the provider boundary during rewrap.
+        provider().rewrap(scope(s), reference, actor);
     }
 
     private void verifyDisclosure(Snapshot s, String actor, AddressCipher.Envelope envelope) {
@@ -101,11 +109,15 @@ class ShipmentAddressService implements ShipmentAddresses {
     }
 
     private AddressCipher cipher() throws GeneralSecurityException {
+        return new AddressCipher(provider());
+    }
+
+    private AddressCipher.Keys provider() throws GeneralSecurityException {
         var provider = keys.getIfAvailable();
         if (provider == null) {
             throw new GeneralSecurityException("Address key provider unavailable");
         }
-        return new AddressCipher(provider);
+        return provider;
     }
 
     private AddressCipher.Scope scope(Snapshot s) {
