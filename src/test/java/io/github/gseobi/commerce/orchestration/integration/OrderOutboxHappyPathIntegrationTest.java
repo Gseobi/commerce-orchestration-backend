@@ -8,6 +8,10 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive;
 
+import io.github.gseobi.commerce.orchestration.payment.client.MockPaymentProviderClient;
+import io.github.gseobi.commerce.orchestration.payment.client.PaymentProviderResult;
+import org.springframework.test.context.TestContextManager;
+import org.junit.jupiter.api.io.TempDir;
 import io.github.gseobi.commerce.orchestration.payment.client.PaymentProviderClient;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -20,7 +24,10 @@ import io.github.gseobi.commerce.orchestration.order.dto.request.CreateOrderRequ
 import io.github.gseobi.commerce.orchestration.order.dto.response.OrderResponse;
 import io.github.gseobi.commerce.orchestration.outbox.service.OutboxPublisherService;
 import java.math.BigDecimal;
+import java.io.File;
 import java.io.IOException;
+import java.net.URLClassLoader;
+import java.util.StringJoiner;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -106,6 +113,52 @@ class OrderOutboxHappyPathIntegrationTest extends TestcontainersIntegrationSuppo
         assertThat(reviewReasons(id)).containsExactly("APPROVAL_IN_FLIGHT");
         assertThat(orderFacade.orchestrate(id).orderStatus()).isEqualTo("PAYMENT_PENDING");
         verify(provider).approve(eq(id), any(), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void killedApprovalWorkerCannotTriggerResend(boolean afterProvider,
+            @TempDir Path work) throws Exception {
+        Long id = orderFacade.createOrder(new CreateOrderRequest(
+                "review", BigDecimal.TEN, "KRW", "worker-stop")).orderId();
+        var worker = new ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Xmx256m", "-cp", workerClasspath(), LegacyApprovalWorker.class.getName(),
+                id.toString(), Boolean.toString(afterProvider));
+        var env = worker.environment();
+        env.put("WORKER_TEST_DATABASE", POSTGRESQL_CONTAINER.getJdbcUrl());
+        env.put("WORKER_TEST_USER", POSTGRESQL_CONTAINER.getUsername());
+        env.put("WORKER_TEST_PASSWORD", POSTGRESQL_CONTAINER.getPassword());
+        env.put("WORKER_TEST_KAFKA", KAFKA_CONTAINER.getBootstrapServers());
+        Path log = work.resolve("worker.log");
+        Process process = worker.redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        try {
+            assertThat(process.waitFor(90, TimeUnit.SECONDS)).as("worker reached stop point").isTrue();
+            assertThat(process.exitValue()).as("worker output: %s", Files.readString(log))
+                    .isEqualTo(afterProvider ? LegacyApprovalWorker.AFTER_RESPONSE : LegacyApprovalWorker.AFTER_CLAIM);
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+            }
+        }
+
+        assertThat(reviewReasons(id)).containsExactly("APPROVAL_IN_FLIGHT");
+        assertThat(orderFacade.orchestrate(id).orderStatus()).isEqualTo("PAYMENT_PENDING");
+        assertThat(reviewReasons(id)).containsExactly("APPROVAL_IN_FLIGHT");
+        verify(provider, org.mockito.Mockito.never()).approve(any(), any(), any());
+        assertThat(orderFacade.getOrderFlow(id).outboxEvents()).isEmpty();
+    }
+
+    // Gradle isolates the test runtime from its worker bootstrap classpath.
+    private static String workerClasspath() throws Exception {
+        if (LegacyApprovalWorker.class.getClassLoader() instanceof URLClassLoader loader) {
+            var paths = new StringJoiner(File.pathSeparator);
+            for (var url : loader.getURLs()) {
+                paths.add(Path.of(url.toURI()).toString());
+            }
+            return paths.toString();
+        }
+        return System.getProperty("java.class.path");
     }
 
     @Test
@@ -219,5 +272,42 @@ class OrderOutboxHappyPathIntegrationTest extends TestcontainersIntegrationSuppo
                         assertThat(payloads).allMatch(payload -> payload.contains("\"orderId\":" + order.orderId()));
                     });
         }
+    }
+}
+
+/** Separate JVM using only the parent's test database and the synthetic approval adapter. */
+@SpringBootTest(properties = {"spring.flyway.enabled=false", "app.payment.provider.mode=mock",
+        "app.outbox.scheduler-enabled=false", "spring.datasource.url=${WORKER_TEST_DATABASE}",
+        "spring.datasource.username=${WORKER_TEST_USER}", "spring.datasource.password=${WORKER_TEST_PASSWORD}",
+        "spring.kafka.bootstrap-servers=${WORKER_TEST_KAFKA}"})
+@ActiveProfiles("integration-test")
+class LegacyApprovalWorker {
+    static final int AFTER_CLAIM = 41;
+    static final int AFTER_RESPONSE = 42;
+
+    @Autowired
+    private OrderFacade orders;
+
+    @MockitoSpyBean
+    private MockPaymentProviderClient mockProvider;
+
+    public static void main(String[] args) throws Exception {
+        Long id = Long.valueOf(args[0]);
+        boolean afterProvider = Boolean.parseBoolean(args[1]);
+        var worker = new LegacyApprovalWorker();
+        new TestContextManager(LegacyApprovalWorker.class)
+                .prepareTestInstance(worker);
+        doAnswer(call -> {
+            assertThat(isActualTransactionActive()).isFalse();
+            if (afterProvider) {
+                var response = (PaymentProviderResult) call.callRealMethod();
+                assertThat(response.status().name()).isEqualTo("APPROVED");
+            }
+            // No finally blocks, transaction cleanup or Spring shutdown hooks may complete the order.
+            Runtime.getRuntime().halt(afterProvider ? AFTER_RESPONSE : AFTER_CLAIM);
+            throw new AssertionError("Worker survived forced termination");
+        }).when(worker.mockProvider).approve(eq(id), any(), any());
+        worker.orders.orchestrate(id);
+        throw new AssertionError("Did not reach the requested approval boundary");
     }
 }
