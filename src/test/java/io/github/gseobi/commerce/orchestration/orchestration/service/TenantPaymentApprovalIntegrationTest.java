@@ -264,6 +264,45 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
     }
 
     @Test
+    void addressDisclosureRechecksChangesCommittedDuringKeyResolution(@Autowired SyntheticAddressKeys keys,
+            @Autowired ShipmentAddresses addresses, @Autowired ShipmentPreparation shipping,
+            @Autowired MerchantMembershipRepository memberships) throws Exception {
+        var payment = preparedLine().payment();
+        long merchant = payment.merchant();
+        var operator = memberships.saveAndFlush(new MerchantMembership(merchant, "operator", MembershipRole.OPERATOR));
+        memberships.saveAndFlush(new MerchantMembership(merchant, "backup", MembershipRole.OPERATOR));
+        when(verifier.verify(any())).thenAnswer(invocation ->
+                Optional.of(new Evidence(invocation.getArgument(0), "fixture-key-window")));
+        confirm(payment);
+        long shipment = shipping.prepare(merchant, "operator", payment.order(), UUID.randomUUID()).shipmentId();
+        var first = new ShipmentAddresses.Snapshot(merchant, payment.order(), shipment, 1);
+        var second = new ShipmentAddresses.Snapshot(merchant, payment.order(), shipment, 2);
+        byte[] address = "synthetic address".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        addresses.store(first, "operator", address);
+        addresses.store(second, "operator", address);
+
+        keys.onNextResolution(() -> {
+            operator.revoke();
+            memberships.saveAndFlush(operator);
+        });
+        assertThatThrownBy(() -> addresses.open(first, "operator")).isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.FORBIDDEN);
+
+        keys.onNextResolution(() -> assertThat(jdbc.update("""
+                delete from tenant_shipment_addresses where shipment_id = ? and address_version = 1
+                """, shipment)).isOne());
+        assertThatThrownBy(() -> addresses.open(first, "backup")).isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_ORDER_STATE);
+
+        keys.onNextResolution(() -> assertThat(shipping.cancel(merchant, "backup", shipment, UUID.randomUUID())).isTrue());
+        assertThatThrownBy(() -> addresses.open(second, "backup")).isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_ORDER_STATE);
+        assertThat(jdbc.queryForObject("""
+                select count(*) from tenant_shipment_address_audit where shipment_id = ? and action = 'OPEN_REQUESTED'
+                """, Long.class, shipment)).isEqualTo(3L);
+    }
+
+    @Test
     void addressSnapshotsRequireThePreparedOwnerAndCannotBeOverwritten(
             @Autowired ShipmentPreparation shipping, @Autowired MerchantMembershipRepository memberships) {
         var payment = preparedLine().payment();

@@ -11,6 +11,12 @@ public final class SyntheticAddressKeys implements AddressCipher.Keys {
     private record Key(AddressCipher.Scope scope, UUID reference) {}
     private final ConcurrentHashMap<Key, SecretKey> keys = new ConcurrentHashMap<>();
 
+    private final ThreadLocal<Runnable> nextResolution = new ThreadLocal<>();
+
+    public void onNextResolution(Runnable event) {
+        nextResolution.set(event);
+    }
+
     @Override
     public UUID allocate(AddressCipher.Scope scope) throws GeneralSecurityException {
         requireNoTransaction();
@@ -25,6 +31,11 @@ public final class SyntheticAddressKeys implements AddressCipher.Keys {
         var key = keys.get(new Key(scope, reference));
         if (key == null) {
             throw new GeneralSecurityException("Missing test key");
+        }
+        Runnable event = nextResolution.get();
+        nextResolution.remove();
+        if (event != null) {
+            event.run();
         }
         return key;
     }
