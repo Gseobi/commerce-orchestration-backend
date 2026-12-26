@@ -26,7 +26,7 @@ class StockRestoreIntegrationTest {
             DockerImageName.parse("postgres:16-alpine")).withDatabaseName("stock_source");
 
     @ParameterizedTest
-    @ValueSource(strings = {"29", "30", "32", "33", "34", "35", "36", "40"})
+    @ValueSource(strings = {"29", "30", "32", "33", "34", "35", "36", "40", "44"})
     void restoresSeparateDatabaseAndPreservesDeliveryState(String version) throws Exception {
         boolean shipping = Integer.parseInt(version) >= 32;
         boolean cancelled = Integer.parseInt(version) >= 33;
@@ -61,7 +61,7 @@ class StockRestoreIntegrationTest {
             original.update("insert into tenant_parcels(merchant_id,order_id,shipment_id) values(1,1,1)");
             original.update("insert into tenant_parcel_lines values(1,1,1,1,2)");
         }
-        if ("40".equals(version)) {
+        if (Integer.parseInt(version) >= 40) {
             original.update("""
                     insert into tenant_shipment_addresses
                         (merchant_id, order_id, shipment_id, address_version, key_ref, nonce, ciphertext)
@@ -116,12 +116,18 @@ class StockRestoreIntegrationTest {
                     values(1,2,1,'PAYMENT_UNCERTAIN',0,false,'HOLD','PAYMENT_EVIDENCE_REQUIRED','ops')
                     """);
         }
+        boolean dashboard = Integer.parseInt(version) >= 44;
+        if (dashboard) {
+            seedV44Recovery(original);
+        }
         String dump = "/tmp/stock-" + version + ".dump";
         run("pg_dump", "-U", DB.getUsername(), "-Fc", "-f", dump, sourceName);
         run("createdb", "-U", DB.getUsername(), targetName);
+        long restoreStart = System.nanoTime();
         run("pg_restore", "-U", DB.getUsername(), "--exit-on-error", "--single-transaction",
                 "-d", targetName, dump);
 
+        long restoreMillis = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - restoreStart);
         var restored = new JdbcTemplate(database(targetName));
         assertThat(restored.queryForObject("""
                 select version from flyway_schema_history where success order by installed_rank desc limit 1
@@ -156,7 +162,7 @@ class StockRestoreIntegrationTest {
         }
         if (Integer.parseInt(version) >= 36) {
             tables.addAll(List.of("tenant_recovery_policies", "tenant_recovery_decisions"));
-            assertThat(restored.queryForList("select coalesce(recovery_policy_version,0) from orders order by id",
+            assertThat(restored.queryForList("select coalesce(recovery_policy_version,0) from orders where merchant_id = 1 order by id",
                     Long.class)).containsExactly(0L, 1L);
             for (String mutation : List.of("update orders set recovery_policy_version = 2 where id = 2",
                     "update tenant_recovery_policies set max_retries = 9", "delete from tenant_recovery_decisions")) {
@@ -164,7 +170,7 @@ class StockRestoreIntegrationTest {
                         .isInstanceOf(DataIntegrityViolationException.class);
             }
         }
-        if ("40".equals(version)) {
+        if (Integer.parseInt(version) >= 40) {
             tables.addAll(List.of("tenant_consumer_failures", "tenant_consumer_failure_reviews",
                     "tenant_shipment_addresses", "tenant_shipment_address_audit"));
             assertThat(restored.queryForList("select record_offset from pending_consumer_failures", Long.class))
@@ -180,6 +186,11 @@ class StockRestoreIntegrationTest {
                 assertThatThrownBy(() -> restored.update(mutation)).isInstanceOf(DataIntegrityViolationException.class);
             }
         }
+        if (dashboard) {
+            tables.addAll(List.of("payments", "merchant_provider_credential_references",
+                    "tenant_payment_approval_requests", "tenant_toss_confirmation_claims", "inventory_manual_adjustments"));
+            verifyV44Recovery(restored);
+        }
         for (String table : tables) {
             String sql = "select row_to_json(t)::text from " + table + " t order by 1";
             var rows = original.queryForList(sql, String.class);
@@ -187,7 +198,11 @@ class StockRestoreIntegrationTest {
                     || (Integer.parseInt(version) >= 36 && List.of("orders", "tenant_recovery_policies").contains(table))
                     || (table.equals("catalog_skus") && !version.equals("29"))
                     || (table.equals("inventory_stock_movements") && shipping);
-            assertThat(rows).as(table).hasSize(twoRows ? 2 : 1);
+            int expected = twoRows ? 2 : 1;
+            if (dashboard && (table.equals("orders") || table.equals("payments"))) {
+                expected = 3;
+            }
+            assertThat(rows).as(table).hasSize(expected);
             assertThat(restored.queryForList(sql, String.class)).as(table).isEqualTo(rows);
         }
         if (!"29".equals(version)) {
@@ -205,6 +220,70 @@ class StockRestoreIntegrationTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(restored.queryForObject("select status from stock_shortage_notification_inbox", String.class))
                 .isEqualTo("REVIEW");
+        System.out.printf("V%s pg_restore_ms=%d verified_tables=%d%n", version, restoreMillis, tables.size());
+    }
+
+    private static void seedV44Recovery(JdbcTemplate db) {
+        db.update("""
+                insert into orders(id, customer_id, total_amount, currency, status, created_at, updated_at)
+                values (3, 'legacy', 10, 'KRW', 'PAYMENT_PENDING', now(), now())
+                """);
+        db.update("""
+                insert into payments(id, merchant_id, order_id, ownership_mode, amount, status, created_at, updated_at)
+                values (1,1,1,'TENANT',20,'FAILED',now(),now()),
+                       (2,1,1,'TENANT',20,'APPROVED',now(),now()),
+                       (3,1,2,'TENANT',20,'READY',now(),now())
+                """);
+        // Database-only sentinel. No provider configuration, credentials or external calls.
+        db.update("""
+                insert into merchant_provider_credential_references
+                    (reference, merchant_id, provider_code, environment, status)
+                values (gen_random_uuid(),1,'restore-fixture','SANDBOX','DISABLED')
+                """);
+        db.update("""
+                insert into tenant_payment_approval_requests
+                    (payment_id,merchant_id,order_id,request_id,provider_code,environment,credential_reference,amount,currency)
+                select 3,1,2,gen_random_uuid(),provider_code,environment,reference,20,'KRW'
+                from merchant_provider_credential_references
+                """);
+        db.update("""
+                insert into tenant_toss_confirmation_claims(request_id)
+                select request_id from tenant_payment_approval_requests
+                """);
+        db.update("""
+                insert into inventory_manual_adjustments
+                    (merchant_id,store_id,sku_id,reference,actor_id,kind,quantity,previous,resulting)
+                values (1,1,1,'IN-1','operator','IN',2,3,5)
+                """);
+        assertThat(db.update("update inventory_stock_balances set on_hand = 5 where on_hand = 3")).isOne();
+    }
+
+    private static void verifyV44Recovery(JdbcTemplate restored) {
+        assertThat(restored.queryForList("""
+                select request_key from legacy_payment_review_candidates where review_reason = 'APPROVAL_IN_FLIGHT'
+                """, String.class)).containsExactly("ORDER-3-PAYMENT-APPROVE");
+        assertThat(restored.update("""
+                insert into tenant_toss_confirmation_claims(request_id)
+                select request_id from tenant_payment_approval_requests where true on conflict do nothing
+                """)).isZero();
+        assertThat(restored.update("""
+                insert into inventory_manual_adjustments
+                    (merchant_id,store_id,sku_id,reference,actor_id,kind,quantity,previous,resulting)
+                values (1,1,1,'IN-1','operator','IN',2,3,5)
+                on conflict (merchant_id,store_id,sku_id,reference) do nothing
+                """)).isZero();
+        assertThat(restored.queryForObject("""
+                select count(*) from inventory_manual_adjustments a
+                join inventory_stock_balances b using (merchant_id,store_id,sku_id)
+                where a.resulting = b.on_hand and b.on_hand = 5
+                """, Long.class)).isOne();
+        assertThat(restored.queryForList("""
+                select coalesce(approved_amount, 0) from merchant_dashboard_order_facts
+                where merchant_id = 1 order by 1
+                """, Integer.class)).containsExactly(0, 20);
+        assertThat(restored.queryForObject("""
+                select to_regclass('idx_orders_tenant_dashboard_date') is not null
+                """, Boolean.class)).isTrue();
     }
 
     private static DriverManagerDataSource database(String name) {
