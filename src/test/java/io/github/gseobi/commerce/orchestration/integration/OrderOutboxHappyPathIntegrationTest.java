@@ -20,6 +20,11 @@ import io.github.gseobi.commerce.orchestration.order.dto.request.CreateOrderRequ
 import io.github.gseobi.commerce.orchestration.order.dto.response.OrderResponse;
 import io.github.gseobi.commerce.orchestration.outbox.service.OutboxPublisherService;
 import java.math.BigDecimal;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.HashSet;
 import java.util.Set;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -53,6 +58,37 @@ class OrderOutboxHappyPathIntegrationTest extends TestcontainersIntegrationSuppo
     private java.util.List<String> reviewReasons(long id) {
         return jdbc.queryForList("select review_reason from legacy_payment_review_candidates where order_id = ?",
                 String.class, id);
+    }
+
+    @Test
+    void reviewCanAdvancePastFiftyUnresolvedOrdersWithoutLosingTimestampTies() throws IOException {
+        LocalDateTime cutoff = LocalDateTime.parse("2026-01-01T00:00:00");
+        jdbc.update("""
+                insert into orders (customer_id, total_amount, currency, status, created_at, updated_at)
+                select 'review', 10, 'KRW', 'PAYMENT_PENDING', timestamp '2025-12-01',
+                       case when n = 1 then timestamp '2025-12-31 23:59:59.123457'
+                            when n = 53 then timestamp '2026-01-01'
+                            else timestamp '2025-12-31 23:59:59.123456' end
+                from generate_series(1, 53) n order by n
+                """);
+        var first = reviewPage("legacy-payment-review.sql", cutoff);
+        assertThat(first).hasSize(50);
+        var last = first.getLast();
+        var next = reviewPage("legacy-payment-review-next.sql", cutoff, last.since(), last.id());
+        // ID 52 ties the cursor; ID 1 has a later timestamp but a smaller ID. ID 53 equals the cutoff.
+        assertThat(next).extracting(ReviewCursor::id).containsExactly(52L, 1L);
+        var end = next.getLast();
+        assertThat(reviewPage("legacy-payment-review-next.sql", cutoff, end.since(), end.id())).isEmpty();
+        assertThat(reviewPage("legacy-payment-review.sql", cutoff)).isEqualTo(first);
+    }
+
+    private record ReviewCursor(LocalDateTime since, long id) {}
+
+    private List<ReviewCursor> reviewPage(String file, Object... parameters) throws IOException {
+        String sql = Files.readString(Path.of("docs", "sql", file))
+                .replace("$1", "?").replace("$2", "?").replace("$3", "?");
+        return jdbc.query(sql, (rs, row) -> new ReviewCursor(
+                rs.getObject("state_since", LocalDateTime.class), rs.getLong("order_id")), parameters);
     }
 
     @org.junit.jupiter.params.ParameterizedTest
