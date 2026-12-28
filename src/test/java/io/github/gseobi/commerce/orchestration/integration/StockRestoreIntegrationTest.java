@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -29,12 +30,19 @@ class StockRestoreIntegrationTest {
     @ParameterizedTest
     @ValueSource(strings = {"29", "30", "32", "33", "34", "35", "36", "40", "44", "46"})
     void restoresSeparateDatabaseAndPreservesDeliveryState(String version) throws Exception {
+        int trials = "46".equals(version) ? 3 : 1;
+        for (int trial = 1; trial <= trials; trial++) {
+            rehearse(version, trial);
+        }
+    }
+
+    private static void rehearse(String version, int trial) throws Exception {
         boolean shipping = Integer.parseInt(version) >= 32;
         boolean cancelled = Integer.parseInt(version) >= 33;
         boolean redispatch = "46".equals(version);
         boolean measureLoad = "44".equals(version);
-        String sourceName = "source_v" + version;
-        String targetName = "restored_v" + version;
+        String sourceName = "source_v" + version + "_" + trial;
+        String targetName = "restored_v" + version + "_" + trial;
         run("createdb", "-U", DB.getUsername(), sourceName);
         var source = database(sourceName);
         Flyway.configure().dataSource(source).target("29").load().migrate();
@@ -62,6 +70,9 @@ class StockRestoreIntegrationTest {
                     values(1,1,1,gen_random_uuid(),'ops')
                     """);
             original.update("insert into tenant_parcels(merchant_id,order_id,shipment_id) values(1,1,1)");
+            if (redispatch) {
+                verifyIncompleteHistoryRejected(source, original);
+            }
             original.update("insert into tenant_parcel_lines values(1,1,1,1,2)");
         }
         if (Integer.parseInt(version) >= 40) {
@@ -123,6 +134,7 @@ class StockRestoreIntegrationTest {
         if (dashboard) {
             seedV44Recovery(original);
         }
+        long cutoverMillis = 0;
         if (redispatch) {
             // Migrate a populated V45 database so V46 must preserve the original cancellation and audit.
             assertThat(original.update("""
@@ -132,9 +144,12 @@ class StockRestoreIntegrationTest {
                         total_amount, currency, gen_random_uuid(), gen_random_uuid(), 'INCONCLUSIVE'
                     from legacy_payment_review_candidates where order_id = 3
                     """)).isOne();
+            long paused = System.nanoTime();
             Flyway.configure().dataSource(source).target(version).load().migrate();
             seedRedispatch(original);
+            cutoverMillis = elapsedMillis(paused);
         }
+        long recoveryStart = System.nanoTime();
         var baseline = restore(sourceName, targetName, measureLoad);
         var restored = new JdbcTemplate(database(targetName));
         assertThat(restored.queryForObject("""
@@ -234,9 +249,38 @@ class StockRestoreIntegrationTest {
         assertThat(restored.queryForObject("select status from stock_shortage_notification_inbox", String.class))
                 .isEqualTo("REVIEW");
         System.out.printf("V%s pg_restore_ms=%d verified_tables=%d%n", version, baseline.restoreMillis(), tables.size());
+        if (redispatch) {
+            // Only mutate the isolated restore after comparing every pre-backup row.
+            assertThat(restored.update("""
+                    update tenant_shipments set status = 'CANCELLED', cancelled_by = 'recovery-probe',
+                        cancelled_at = statement_timestamp(), cancellation_id = gen_random_uuid()
+                    where previous_shipment_id = 1 and status = 'PREPARED'
+                    """)).isOne();
+            long recoveryMillis = elapsedMillis(recoveryStart);
+            System.out.printf(java.util.Locale.ROOT, "RECOVERY_V46 %d %d %d %d %d%n",
+                    trial, cutoverMillis, baseline.dumpMillis(), baseline.restoreMillis(), recoveryMillis);
+        }
         if (measureLoad) {
             compareQueueLoads(original, sourceName, baseline);
         }
+    }
+
+    private static long elapsedMillis(long start) {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+    }
+
+    private static void verifyIncompleteHistoryRejected(DriverManagerDataSource source, JdbcTemplate db) {
+        var migration = Flyway.configure().dataSource(source).target("46").load();
+        assertThatThrownBy(migration::migrate).isInstanceOf(FlywayException.class)
+                .hasStackTraceContaining("Incomplete shipment history");
+        assertThat(db.queryForObject("""
+                select version from flyway_schema_history order by installed_rank desc limit 1
+                """, String.class)).isEqualTo("45");
+        assertThat(db.queryForObject("""
+                select count(*) from information_schema.columns
+                where table_schema = 'public' and table_name = 'tenant_shipments'
+                    and column_name = 'previous_shipment_id'
+                """, Integer.class)).isZero();
     }
 
     private static void seedRedispatch(JdbcTemplate db) {
