@@ -148,12 +148,22 @@ def report_restore(suites):
     if suite is None:
         return
     rows = []
+    trials = []
     for output in suite.iter("system-out"):
         for line in (output.text or "").splitlines():
             if line.startswith("RESTORE_V44 "):
                 if not re.fullmatch(r"RESTORE_V44(?: [0-9]{1,19}){5}", line):
                     raise SystemExit("Malformed V44 restore sample")
                 rows.append(tuple(map(int, line.split()[1:])))
+            elif line.startswith("RECOVERY_V46 "):
+                if not re.fullmatch(r"RECOVERY_V46(?: [0-9]{1,19}){5}", line):
+                    raise SystemExit("Malformed V46 recovery sample")
+                trials.append(tuple(map(int, line.split()[1:])))
+    trials.sort()
+    if [row[0] for row in trials] != [1, 2, 3] or any(
+            min(cutover, dump, restore) <= 0 or total < dump + restore
+            for _, cutover, dump, restore, total in trials):
+        raise SystemExit("Expected three complete V46 recovery trials")
     rows.sort()
     if [row[0] for row in rows] != [1, 10001] or any(row[1] == 0 for row in rows):
         raise SystemExit("Expected one V44 archive sample per queue load")
@@ -164,6 +174,14 @@ def report_restore(suites):
         "|---:|---:|---:|---:|---:|",
         *("| " + " | ".join(map(str, row)) + " |" for row in rows),
     ]
+    report.extend([
+        "",
+        "### V46 isolated database rehearsal (milliseconds)",
+        "",
+        "| Trial | Upgrade to write | Dump | Restore | Dump through verified write |",
+        "|---:|---:|---:|---:|---:|",
+        *("| " + " | ".join(map(str, row)) + " |" for row in trials),
+    ])
     table = "\n".join(report) + "\n"
     print(table, end="", flush=True)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
