@@ -36,6 +36,8 @@ class TenantNotificationDeliveryStore {
                     select id from notification_events
                     where %s
                       and (status = 'READY' or (status = 'RETRY_SCHEDULED' and next_attempt_at <= current_timestamp))
+                      and not exists (select 1 from tenant_notification_paused paused
+                                      where paused.merchant_id = notification_events.merchant_id)
                     order by coalesce(next_attempt_at, created_at), id
                     limit 1 for update skip locked
                 )
@@ -64,11 +66,14 @@ class TenantNotificationDeliveryStore {
                 }, leaseMillis).stream().findFirst();
     }
 
-    public boolean canDispatch(Claim claim) {
+    enum DispatchCheck { ALLOWED, PAUSED, INACTIVE }
+
+    public DispatchCheck checkDispatch(Claim claim) {
         Delivery request = claim.request();
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-                select exists (
-                    select 1 from notification_events
+        return jdbc.query("""
+                select exists (select 1 from tenant_notification_paused paused
+                               where paused.merchant_id = notification_events.merchant_id)
+                from notification_events
                     where id = ? and merchant_id = ? and %s and status = 'PROCESSING'
                       and version = ? and lease_until > clock_timestamp() and recipient_reference = ?
                       and exists (
@@ -78,9 +83,9 @@ class TenantNotificationDeliveryStore {
                             and binding.recipient_reference = notification_events.recipient_reference
                             and binding.revoked_at is null and merchant.status = 'ACTIVE'
                       )
-                )
-                """.formatted(INTENT_SCOPE), Boolean.class, request.notificationId(), request.merchantId(),
-                claim.version(), request.recipientReference()));
+                """.formatted(INTENT_SCOPE), (rs, row) -> rs.getBoolean(1) ? DispatchCheck.PAUSED : DispatchCheck.ALLOWED,
+                request.notificationId(), request.merchantId(), claim.version(), request.recipientReference())
+                .stream().findFirst().orElse(DispatchCheck.INACTIVE);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

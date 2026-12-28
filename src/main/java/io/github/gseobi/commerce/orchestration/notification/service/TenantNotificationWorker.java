@@ -34,7 +34,13 @@ class TenantNotificationWorker {
                     "DELIVERY_RECIPIENT_MISSING", claim.retryCount(), null);
             return true;
         }
-        if (!store.canDispatch(claim)) {
+        var eligibility = store.checkDispatch(claim);
+        if (eligibility == TenantNotificationDeliveryStore.DispatchCheck.PAUSED) {
+            // Keep the pinned recipient and attempt budget. Claim filtering handles the next allowed poll.
+            store.complete(claim, NotificationEventStatus.RETRY_SCHEDULED, null, claim.retryCount(), Duration.ZERO);
+            return true;
+        }
+        if (eligibility == TenantNotificationDeliveryStore.DispatchCheck.INACTIVE) {
             store.complete(claim, NotificationEventStatus.MANUAL_INTERVENTION_REQUIRED,
                     "DELIVERY_RECIPIENT_INACTIVE", claim.retryCount(), null);
             return true;
