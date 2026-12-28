@@ -18,6 +18,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
+import io.github.gseobi.commerce.orchestration.admin.api.LegacyPaymentReviews;
+import io.github.gseobi.commerce.orchestration.admin.api.LegacyPaymentReviews.Finding;
+import io.github.gseobi.commerce.orchestration.admin.api.LegacyPaymentReviews.Reason;
+import io.github.gseobi.commerce.orchestration.admin.api.LegacyPaymentReviews.Result;
+import io.github.gseobi.commerce.orchestration.admin.api.LegacyPaymentReviews.Review;
 import io.github.gseobi.commerce.orchestration.order.api.OrderFacade;
 import io.github.gseobi.commerce.orchestration.order.api.OrderFlowResponse;
 import io.github.gseobi.commerce.orchestration.order.dto.request.CreateOrderRequest;
@@ -34,6 +39,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.junit.jupiter.api.Tag;
@@ -58,6 +64,56 @@ class OrderOutboxHappyPathIntegrationTest extends TestcontainersIntegrationSuppo
 
     @Autowired
     private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    @Autowired
+    private LegacyPaymentReviews reviews;
+
+    @Test
+    void concurrentReviewsAppendOneObservationWithoutClosingOrResending() throws Exception {
+        var operator = UUID.randomUUID();
+        var since = LocalDateTime.now().minusDays(1).withNano(0);
+        var review = pendingReview(since);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var first = workers.submit(() -> reviews.recordReview(operator, review));
+            var second = workers.submit(() -> reviews.recordReview(operator, review));
+            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(Result.RECORDED, Result.REPLAYED);
+        }
+        assertThatThrownBy(() -> reviews.recordReview(UUID.randomUUID(), review))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(jdbc.queryForList("select evidence_id from legacy_payment_reviews", UUID.class))
+                .containsExactly(review.evidenceId());
+        assertThatThrownBy(() -> jdbc.update("delete from legacy_payment_reviews"))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThat(reviewReasons(review.orderId())).containsExactly("APPROVAL_IN_FLIGHT");
+        assertThat(orderFacade.orchestrate(review.orderId()).orderStatus()).isEqualTo("PAYMENT_PENDING");
+        verify(provider, org.mockito.Mockito.never()).approve(any(), any(), any());
+        verify(provider, org.mockito.Mockito.never()).cancel(any(), any());
+        assertThat(orderFacade.getOrderFlow(review.orderId()).outboxEvents()).isEmpty();
+    }
+
+    @Test
+    void freshChangedAndMismatchedCandidatesAreRejected() {
+        var operator = UUID.randomUUID();
+        var fresh = pendingReview(LocalDateTime.now().withNano(0));
+        assertThat(reviews.recordReview(operator, fresh)).isEqualTo(Result.NOT_ELIGIBLE);
+        var old = pendingReview(LocalDateTime.now().minusDays(1).withNano(0));
+        var incorrect = new Review(old.requestId(), old.orderId(), old.stateSince(), old.reason(),
+                BigDecimal.ONE, old.currency(), old.evidenceId(), old.finding());
+        assertThat(reviews.recordReview(operator, incorrect)).isEqualTo(Result.NOT_ELIGIBLE);
+        jdbc.update("update orders set updated_at = updated_at + interval '1 second' where id = ?", old.orderId());
+        assertThat(reviews.recordReview(operator, old)).isEqualTo(Result.NOT_ELIGIBLE);
+        assertThat(jdbc.queryForObject("select count(*) from legacy_payment_reviews", Long.class)).isZero();
+    }
+
+    private Review pendingReview(LocalDateTime since) {
+        long id = jdbc.queryForObject("""
+                insert into orders (customer_id, total_amount, currency, status, created_at, updated_at)
+                values ('review', 10, 'KRW', 'PAYMENT_PENDING', ?, ?) returning id
+                """, Long.class, since, since);
+        return new Review(UUID.randomUUID(), id, since, Reason.APPROVAL_IN_FLIGHT, BigDecimal.TEN,
+                "KRW", UUID.randomUUID(), Finding.INCONCLUSIVE);
+    }
 
     // Bypass the provider's normal RuntimeException mapping to model a worker that never finalizes.
     private static final class WorkerStopped extends Error {}
