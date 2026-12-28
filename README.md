@@ -2,6 +2,8 @@
 
 소규모 사업자가 주문을 받고 재고를 예약한 뒤 결제 결과에 따라 정산과 출고를 준비할 수 있도록 돕는 Spring Boot 기반 이커머스 백엔드입니다.
 
+**#151 · V46 기준** [SaaS 목표 32개](docs/productization/saas-progress.md) 중 7개를 충족하고 16개를 부분 구현했습니다. 가중 점수는 15/32점(46.9%)입니다. [웹 데모 검증](docs/verification/frontend-review-151.md)과 [운영 전 점검](docs/verification/runtime-review-151.md)은 별도로 관리합니다.
+
 [가맹점 재고 조회 데모](docs/productization/frontend.md)는 React와 TypeScript로 만든 반응형 웹입니다. 인증된 API 모드에서는 상품·SKU 등록, 상품명과 판매 조건 변경, 매장별 최초 재고와 부족 기준 설정, 입출고·실사와 수동 전표 조회를 지원합니다. Node.js 24에서 `cd frontend && npm ci && npm run dev`로 실행하면 서버 없이 샘플 재고를 볼 수 있습니다.
 [가맹점 주문 조회](docs/productization/order-browser.md)에서는 생성 주문 취소, 예약 해제 확인, 내부 결제·정산 상태 조회를 지원합니다.
 
@@ -389,6 +391,7 @@ python3 -B -m unittest discover -s scripts -p 'test_*.py'
 
 | 검증 대상 | 기본 | 통합 | 결과 |
 |---|---:|---:|---|
+| [#151 V46 재출고·복원 전체 회귀](https://github.com/Gseobi/commerce-orchestration-backend/actions/runs/52224085357/job/161496552226) | 222 | 255 | 통과 |
 | [#107 OIDC 입력 제한](https://github.com/Gseobi/commerce-orchestration-backend/actions/runs/50240709882) | 88 | 39 | 통과 |
 | [#108 배송지 저장 제약과 전체 회귀](https://github.com/Gseobi/commerce-orchestration-backend/actions/runs/50240862199) | 206 | 223 | 통과 |
 
