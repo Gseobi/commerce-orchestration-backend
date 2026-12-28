@@ -142,6 +142,35 @@ def classify(paths, root=Path(".")):
             "test": sorted(selected_units), "integrationTest": sorted(selected_integrations)}
 
 
+def report_restore(suites):
+    """Publish only validated numeric samples from the successful Gradle suite."""
+    suite = suites.get(f"{PACKAGE}.integration.StockRestoreIntegrationTest")
+    if suite is None:
+        return
+    rows = []
+    for output in suite.iter("system-out"):
+        for line in (output.text or "").splitlines():
+            if line.startswith("RESTORE_V44 "):
+                if not re.fullmatch(r"RESTORE_V44(?: [0-9]{1,19}){5}", line):
+                    raise SystemExit("Malformed V44 restore sample")
+                rows.append(tuple(map(int, line.split()[1:])))
+    rows.sort()
+    if [row[0] for row in rows] != [1, 10001] or any(row[1] == 0 for row in rows):
+        raise SystemExit("Expected one V44 archive sample per queue load")
+    report = [
+        "### V44 isolated restore (one sample per load)",
+        "",
+        "| Pending failures | Archive bytes | pg_dump ms | pg_restore ms | Non-loopback TX bytes during restore |",
+        "|---:|---:|---:|---:|---:|",
+        *("| " + " | ".join(map(str, row)) + " |" for row in rows),
+    ]
+    table = "\n".join(report) + "\n"
+    print(table, end="", flush=True)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with Path(summary).open("a", encoding="utf-8") as stream:
+            stream.write(table)
+
+
 def run(profile, plan):
     selected = plan[profile]
     if plan["mode"] == "docs" or (plan["mode"] == "scoped" and not selected):
@@ -162,6 +191,8 @@ def run(profile, plan):
     print(f"{profile}: {len(suites)} suites, {totals}", flush=True)
     if not totals["tests"] or any(totals[key] for key in ("failures", "errors", "skipped")):
         raise SystemExit(f"{profile}: incomplete or failed verification")
+    if profile == "integrationTest":
+        report_restore(suites)
 
 
 def main():
