@@ -77,7 +77,7 @@ public abstract class TestcontainersIntegrationSupport {
 
     @BeforeEach
     void resetIntegrationState() {
-        jdbcTemplate.execute("""
+        FixtureReset.run(() -> jdbcTemplate.execute("""
                 TRUNCATE TABLE
                     merchant_memberships,
                     stores,
@@ -90,7 +90,7 @@ public abstract class TestcontainersIntegrationSupport {
                     payments,
                     orders
                 RESTART IDENTITY CASCADE
-                """);
+                """));
         purgeKafkaTopics();
     }
 
