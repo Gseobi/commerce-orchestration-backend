@@ -26,6 +26,12 @@ import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApproval
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier.Unknown;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
 import io.github.gseobi.commerce.orchestration.settlement.api.TenantSettlementRequests;
+import io.github.gseobi.commerce.orchestration.shipping.api.RedispatchEvidenceReader;
+import io.github.gseobi.commerce.orchestration.shipping.api.RedispatchEvidenceReader.Carrier;
+import io.github.gseobi.commerce.orchestration.shipping.api.RedispatchEvidenceReader.Payment;
+import io.github.gseobi.commerce.orchestration.shipping.api.RedispatchEvidenceReader.Snapshot;
+import io.github.gseobi.commerce.orchestration.shipping.api.RedispatchReview;
+import io.github.gseobi.commerce.orchestration.shipping.api.RedispatchReview.Result;
 import io.github.gseobi.commerce.orchestration.shipping.api.ShipmentPreparation;
 import io.github.gseobi.commerce.orchestration.shipping.api.ShipmentAddresses;
 import io.github.gseobi.commerce.orchestration.shipping.service.SyntheticAddressKeys;
@@ -34,6 +40,7 @@ import io.github.gseobi.commerce.orchestration.merchant.entity.MerchantMembershi
 import io.github.gseobi.commerce.orchestration.merchant.entity.MembershipRole;
 import io.github.gseobi.commerce.orchestration.merchant.repository.MerchantMembershipRepository;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -59,6 +66,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupport {
 
     @MockitoBean private TenantPaymentApprovalVerifier verifier;
+    @MockitoBean private RedispatchEvidenceReader redispatchEvidence;
     @Autowired private TenantPaymentApproval approval;
     @Autowired private TenantPaymentPreparation preparation;
     @Autowired private TenantOrderCommands orders;
@@ -464,6 +472,65 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
                 .isEqualTo("operator");
         assertThat(query.getOrder(merchant, payment.order()).status()).isEqualTo("PAID");
         assertThat(balance(line)).contains(new StockBalance(8, 0));
+    }
+
+    @Test
+    void redispatchReviewRequiresLiveScopedEvidenceAndNeverCreatesANewShipment(
+            @Autowired RedispatchReview review, @Autowired ShipmentPreparation shipping,
+            @Autowired MerchantMembershipRepository memberships) {
+        var line = preparedLine();
+        var payment = line.payment();
+        long merchant = payment.merchant();
+        var operator = memberships.saveAndFlush(new MerchantMembership(merchant, "operator", MembershipRole.OPERATOR));
+        when(verifier.verify(any())).thenAnswer(invocation ->
+                Optional.of(new Evidence(invocation.getArgument(0), "fixture-redispatch")));
+        confirm(payment);
+        long id = shipping.prepare(merchant, "operator", payment.order(), UUID.randomUUID()).shipmentId();
+        java.util.function.Supplier<Result> assess = () -> review.assess(merchant, "operator", payment.order(), id);
+        assertThat(assess.get()).isEqualTo(Result.BLOCKED);
+        verifyNoInteractions(redispatchEvidence);
+        assertThat(shipping.cancel(merchant, "operator", id, UUID.randomUUID())).isTrue();
+        assertThatThrownBy(() -> transactions.executeWithoutResult(tx -> assess.get()))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        assertThat(assess.get()).isEqualTo(Result.MANUAL_REVIEW);
+
+        Instant until = Instant.now().plusSeconds(120);
+        var prior = new java.util.concurrent.atomic.AtomicReference<Snapshot>();
+        when(redispatchEvidence.read(any()))
+                .thenAnswer(call -> {
+                    assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                    var snapshot = new Snapshot(call.getArgument(0), Payment.APPROVED_UNREFUNDED,
+                            Carrier.NOT_ACCEPTED, until);
+                    prior.set(snapshot);
+                    return snapshot;
+                })
+                .thenAnswer(call -> prior.get())
+                .thenAnswer(call -> new Snapshot(call.getArgument(0), Payment.REFUNDED_OR_REVERSED,
+                        Carrier.NOT_ACCEPTED, until))
+                .thenAnswer(call -> new Snapshot(call.getArgument(0), Payment.APPROVED_UNREFUNDED,
+                        Carrier.ACCEPTED, until))
+                .thenAnswer(call -> new Snapshot(call.getArgument(0), Payment.APPROVED_UNREFUNDED,
+                        Carrier.UNKNOWN, until))
+                .thenAnswer(call -> new Snapshot(call.getArgument(0), Payment.APPROVED_UNREFUNDED,
+                        Carrier.NOT_ACCEPTED, Instant.EPOCH))
+                .thenThrow(new IllegalStateException("lookup unavailable"))
+                .thenAnswer(call -> {
+                    operator.revoke();
+                    memberships.saveAndFlush(operator);
+                    return new Snapshot(call.getArgument(0), Payment.APPROVED_UNREFUNDED, Carrier.NOT_ACCEPTED, until);
+                });
+
+        assertThat(assess.get()).isEqualTo(Result.ELIGIBLE_FOR_APPROVAL);
+        assertThat(assess.get()).as("replayed snapshot").isEqualTo(Result.MANUAL_REVIEW);
+        assertThat(assess.get()).as("refund").isEqualTo(Result.BLOCKED);
+        assertThat(assess.get()).as("accepted booking").isEqualTo(Result.BLOCKED);
+        assertThat(assess.get()).as("unknown booking").isEqualTo(Result.MANUAL_REVIEW);
+        assertThat(assess.get()).as("expired snapshot").isEqualTo(Result.MANUAL_REVIEW);
+        assertThat(assess.get()).as("unavailable reader").isEqualTo(Result.MANUAL_REVIEW);
+        assertError(() -> assess.get(), ErrorCode.FORBIDDEN);
+        assertThat(jdbc.queryForList("select status from tenant_shipments where order_id = ?", String.class,
+                payment.order())).containsExactly("CANCELLED");
+        assertThat(stockMovements(line)).containsExactly("RESERVED", "COMMITTED");
     }
 
     @Test
