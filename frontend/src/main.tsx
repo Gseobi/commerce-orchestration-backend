@@ -77,6 +77,13 @@ function Lookup() {
     setPage(undefined)
   }
 
+  function disconnect() {
+    clearCatalog()
+    setStoreName('')
+    setBalance(undefined)
+    setScope({ merchant: '', store: '', sku: '' })
+  }
+
   async function manage(action: () => Promise<void>, refresh: boolean) {
     setBusy(true)
     setMessage('')
@@ -88,11 +95,7 @@ function Lookup() {
         setMessage('저장했습니다. 상품 또는 재고를 다시 조회하세요.')
       }
     } catch (error) {
-      if (error instanceof AccessError) {
-        clearCatalog()
-        setStoreName('')
-        setBalance(undefined)
-      }
+      if (error instanceof AccessError) disconnect()
       setMessage(error instanceof AccessError || (error instanceof Error && error.constructor === Error)
         ? error.message : '결과를 확인하지 못했습니다. 재시도 전에 다시 조회하세요.')
     } finally {
@@ -110,10 +113,7 @@ function Lookup() {
       setMessage('')
     } catch (error) {
       setPage(undefined)
-      if (error instanceof AccessError) {
-        setStoreName('')
-        clearCatalog()
-      }
+      if (error instanceof AccessError) disconnect()
       setMessage(error instanceof AccessError ? error.message : '상품 목록을 가져오지 못했습니다.')
     } finally {
       setBusy(false)
@@ -130,7 +130,7 @@ function Lookup() {
       else setStoreName(await connectStore(scope, request))
       setMessage('')
     } catch (error) {
-      if (error instanceof AccessError) { setStoreName(''); clearCatalog() }
+      if (error instanceof AccessError) disconnect()
       setMessage(error instanceof AccessError || (error instanceof Error && error.constructor === Error)
         ? error.message : '서버에 연결할 수 없습니다. 연결 상태를 확인해 주세요.')
     } finally {
@@ -142,11 +142,8 @@ function Lookup() {
     {storeName ? <div className="line connected">
       <h2>{storeName} · 가맹점 {scope.merchant} / 매장 {scope.store}</h2>
       <button disabled={busy} onClick={() => {
-        setStoreName('')
-        setBalance(undefined)
+        disconnect()
         setMessage('')
-        clearCatalog()
-        setScope({ merchant: '', store: '', sku: '' })
       }}>매장 변경</button>
     </div> : <>
       <p>로그인 후 가맹점과 매장 ID로 조회 권한을 확인하세요.</p>
