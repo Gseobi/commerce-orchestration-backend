@@ -13,7 +13,7 @@
 - 주문 접수와 상태 변화 알림
 - 재고 가시화, 부족 감지, 임계치 알림
 - PG사별 결제 승인, 취소, 환불, callback/confirmation 연동
-- 사업자별 영업 시간과 복구 정책에 따른 자동 또는 수동 복구
+- 사업자별 영업 시간·휴일에 따른 복구 정책에 따른 자동 또는 수동 복구
 - 택배 접수, 송장 관리, 배송 상태 추적
 - 운영자 감사 이력, 장애 탐지, 재처리와 dead-letter 복구
 
@@ -39,20 +39,21 @@
 - disabled/demo/oidc 분리 및 OIDC에서 legacy business/admin API 접근 차단
 - OIDC-only store GET, READ membership 확인, HTTP cross-tenant/revoke/spoof 차단
 - V9 ownership expand schema 및 기존 7개 거래 entity의 LEGACY 전용 ORM/worker guard (HB2)
+- OIDC 상품·SKU 등록과 판매 조건 관리, 재고 보정과 전표 이력, 주문 목록 및 가맹점 현황
+- V45 기존 결제 수동 검토 기록, V46 내부 재출고와 이력 보호
 
 근거는 [Verification Matrix](../verification-matrix.md)와 [Claim Audit](../verification/claim-audit.md)에서 관리합니다.
 
 ### Not implemented
 
 - 이미 공개된 OIDC 경로의 범위를 넘어서는 테넌트 HTTP와 외부 시스템 연결
-- 공개 catalog·재고 보정 HTTP
-- 재고 보정·자동 예약 만료와 운영 수신처 검증
-- 실제 PG credential 관리와 provider별 production adapter
+- 자동 예약 만료와 운영 수신처 검증
+- 운영 PG 자격 증명 관리와 계약 기반 제공자 검증
 - 실제 환불/부분 환불과 provider callback 처리
-- 사업자별 영업 시간과 복구 정책
+- 사업자별 영업 시간·휴일에 따른 복구 정책
 - 부분 출고, 택배사 접수, 송장, 배송 추적
 - 실제 IdP production 연결과 공개 발급·취소를 포함한 membership 관리 API
-- dashboard/alert rule과 legacy·알림의 장기 `PROCESSING` 자동 복구
+- 운영 모니터링 대시보드·경보 규칙 및 legacy·알림의 장기 `PROCESSING` 자동 복구
 
 ## 4. Target Module Map
 
@@ -125,7 +126,7 @@ Exit criteria:
 
 [V37 운영 기준](operational-design-v37.md#p1) · 입력 크기와 중복 필드를 제한하고 재고 잠금 순서를 유지한다.
 
-Status: `In Progress`
+내부 기능 종료 조건은 #151에서 충족했습니다. 운영 수신처 연결은 P2에 남아 있습니다.
 
 내부 상품·SKU/주문 가격 스냅샷, V26 예약·확정·해제,
 [V27 부족 임계치와 감지 이력](tenant-stock-shortage.md)을 구현했습니다.
@@ -202,7 +203,7 @@ Exit criteria:
 
 Status: `In Progress`
 
-[전량 출고 준비·취소·이력 보호](tenant-shipping-tracking-contract.md)를 구현했습니다. [재출고와 복구 정책](recovery-and-redispatch.md)은 설계 단계입니다.
+[전량 출고 준비·취소·이력 보호](tenant-shipping-tracking-contract.md)를 구현했습니다. [V46 재출고 명령](recovery-and-redispatch.md)은 미환불과 미접수 증거를 확인하고 내부 출고를 준비합니다. 실제 운송사 접수는 연결하지 않았습니다.
 
 1. shipment, parcel, address snapshot, tracking number
 2. carrier-neutral registration/cancel/tracking port
@@ -256,15 +257,15 @@ Exit criteria:
 ## 8. 구현 이력과 후속 과제
 
 `merchant foundation`과 `merchant membership access`는 main에 병합했습니다.
-다음 방향은 사용자 선택에 따라 외부 OIDC/JWT 검증이며, [OIDC Membership Security Adapter 설계](oidc-membership-security-design.md)를 기준으로 진행합니다.
+외부 OIDC/JWT 검증은 [OIDC Membership Security Adapter 설계](oidc-membership-security-design.md)를 기준으로 진행합니다.
 Resource Server 및 demo mode 분리는 [OIDC Resource Server](oidc-resource-server.md)로 구현했습니다.
 읽기 전용 HTTP membership adapter는 [Merchant HTTP Access](merchant-tenant-http-access.md)로 구현했습니다.
 실제 IdP production 연결과 membership 관리 API는 아직 미완료입니다.
 
 신규 제품 기능 이전에 [SaaS Hardening Plan](saas-hardening-plan.md)의 미완성 경계 보강을 우선합니다.
 사용자 결정으로 IdP는 비교·연결 설계만 진행하고 기존 데이터는 legacy 격리/보존, 신규 SaaS 거래부터 tenant 필수입니다.
-첫 단위는 outbox 계약 결합 완화이며 이후 ownership migration/거래 vertical slice와 identity onboarding을 분리합니다.
-HB2 [소유권 migration](tenant-ownership-migration.md) 이후 HB3 전체 거래 경로를 진행합니다.
+기존 outbox 계약과 소유권 전환 이력은 아래 문서에서 확인합니다.
+HB2 [소유권 migration](tenant-ownership-migration.md) 이후 HB3 거래 경로를 단계적으로 연결했습니다.
 HB3a [내부 주문 조회](tenant-order-read-boundary.md)와 HB3b [내부 생성·취소](tenant-order-write-boundary.md)를 구현했습니다.
 [HB3c-1 내부 결제 준비](tenant-payment-preparation.md)와 [HB3c-2 성공 감사·단계 기록](tenant-payment-preparation-trace.md)을 구현했습니다.
 [HB3c-3 내부 정산·알림 상태 조회](tenant-downstream-status.md)도 구현했습니다.
@@ -273,7 +274,6 @@ HB3a [내부 주문 조회](tenant-order-read-boundary.md)와 HB3b [내부 생�
 실제 provider 검증, 가맹점 결제 HTTP, 알림 전달, 지급·대사는 후속 범위입니다. V13은 새 가맹점 정산 요청과 알림 intent를 같은 트랜잭션에 저장합니다. 가맹점 정산 DLQ 조회·재등록은 OIDC 운영자 HTTP로 제공합니다. 내부 재등록은 가맹점과 이벤트 버전을 확인하며, 운영자 호출은 WRITE 권한 확인 후 성공 감사를 같은 트랜잭션에 기록합니다.
 [진척도와 후속 작업](saas-progress.md)에서 로드맵 달성률과 다음 PR 순서를 확인할 수 있습니다.
 [제품 완성도 점검](product-readiness-review.md)에 모듈별 남은 설계, 트레이드오프와 release blocker를 정리합니다.
-검증된 가맹점과 주문 경계를 활용하는 내부 카탈로그·결제 구성은 분리해 진행합니다.
-주문 라인·재고와 배송의 공개 경로는 각 단계의 계약 및 소유권 검증을 선행합니다.
+후속 작업은 [운영 점검](../verification/runtime-review-151.md)과 [웹 데모 검토](../verification/frontend-review-151.md)의 검증 순서를 따릅니다.
 
 실행 절차는 [Module Delivery Playbook](module-delivery-playbook.md)을 따릅니다.
