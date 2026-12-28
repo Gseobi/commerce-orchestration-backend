@@ -19,6 +19,7 @@ class ShipmentPreparationService implements ShipmentPreparation {
     private final MerchantAccessApplication access;
     private final DispatchableOrders orders;
     private final JdbcTemplate jdbc;
+    private final ShipmentParcels parcels;
 
     @Override
     @Transactional
@@ -36,19 +37,12 @@ class ShipmentPreparationService implements ShipmentPreparation {
             return jdbc.query("""
                     select s.id, p.id from tenant_shipments s join tenant_parcels p
                         on p.merchant_id = s.merchant_id and p.order_id = s.order_id and p.shipment_id = s.id
-                    where s.merchant_id = ? and s.order_id = ? and s.request_id = ? and s.status = 'PREPARED' for share of s
+                    where s.merchant_id = ? and s.order_id = ? and s.request_id = ?
+                        and s.previous_shipment_id is null and s.status = 'PREPARED' for share of s
                     """, (rs, row) -> new Prepared(rs.getLong(1), rs.getLong(2)), merchantId, orderId, requestId)
                     .stream().findFirst().orElseThrow(() -> new BusinessException(ErrorCode.INVALID_ORDER_STATE));
         }
-        long shipment = inserted.getFirst();
-        long parcel = jdbc.queryForObject("""
-                insert into tenant_parcels(merchant_id, order_id, shipment_id) values (?, ?, ?) returning id
-                """, Long.class, merchantId, orderId, shipment);
-        allocation.quantities().forEach((sku, quantity) -> jdbc.update("""
-                insert into tenant_parcel_lines(merchant_id, order_id, parcel_id, sku_id, quantity)
-                values (?, ?, ?, ?, ?)
-                """, merchantId, orderId, parcel, sku, quantity));
-        return new Prepared(shipment, parcel);
+        return parcels.pack(merchantId, orderId, inserted.getFirst(), allocation);
     }
 
     @Override
@@ -56,27 +50,7 @@ class ShipmentPreparationService implements ShipmentPreparation {
     public RedispatchCheck checkRedispatch(long merchantId, String trustedActor, long orderId, long shipmentId) {
         access.authorize(merchantId, trustedActor, MerchantPermission.WRITE);
         var allocation = orders.lock(merchantId, orderId);
-        var parcel = jdbc.query("""
-                select p.id from tenant_shipments s join tenant_parcels p
-                    on p.merchant_id = s.merchant_id and p.order_id = s.order_id and p.shipment_id = s.id
-                where s.merchant_id = ? and s.order_id = ? and s.id = ? and s.store_id = ?
-                    and s.status = 'CANCELLED'
-                    and not exists (select 1 from tenant_shipments newer
-                        where newer.merchant_id = s.merchant_id and newer.order_id = s.order_id
-                            and (newer.id > s.id or newer.status <> 'CANCELLED'))
-                for share of s, p
-                """, (rs, row) -> rs.getLong(1), merchantId, orderId, shipmentId, allocation.storeId())
-                .stream().findFirst();
-        if (parcel.isEmpty()) {
-            return RedispatchCheck.BLOCKED;
-        }
-        var packed = new java.util.HashMap<Long, Integer>();
-        jdbc.query("""
-                select sku_id, quantity from tenant_parcel_lines
-                where merchant_id = ? and order_id = ? and parcel_id = ? order by sku_id for share
-                """, rs -> { packed.put(rs.getLong(1), rs.getInt(2)); }, merchantId, orderId, parcel.get());
-        return packed.equals(allocation.quantities())
-                ? RedispatchCheck.EXTERNAL_VERIFICATION_REQUIRED : RedispatchCheck.BLOCKED;
+        return parcels.check(merchantId, orderId, shipmentId, allocation);
     }
 
     @Override
