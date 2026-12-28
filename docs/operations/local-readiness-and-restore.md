@@ -87,3 +87,16 @@ Docker 사용 환경에서 다음 명령을 실행한다.
 복원 후 미처리 오프셋만 남는지, 감사 삭제와 취소된 출고의 주소 추가가 거부되는지 검사한다.
 주소는 합성 바이트이며 실주소와 KMS를 사용하지 않는다. 앱과 발송 워커를 기동하지 않는 DB 검증이다.
 운영 백업 복호화, 만료 키의 파기 유지, 장애 복구 시간과 실제 네트워크 송신량은 별도로 측정해야 한다.
+
+## V44 복원 부하 비교
+
+Docker와 JDK가 준비된 저장소 루트에서 전체 검증을 실행합니다.
+
+```bash
+python3 scripts/ci_scope.py plan --full
+python3 scripts/ci_scope.py integrationTest
+```
+
+StockRestoreIntegrationTest가 포함된 실행에서는 성공한 Gradle XML에서 RESTORE_V44 표본 두 건만 읽어 콘솔과 GitHub Actions 단계 요약에 표시합니다. 해당 테스트가 제외된 모듈 실행에서는 표를 생성하지 않습니다. 직접 Gradle을 실행한 경우 build/test-results/integrationTest 아래 해당 테스트 XML의 system-out을 확인합니다.
+
+실패 대기 1건과 10,001건에 대해 아카이브 크기와 덤프·복원 시간, 복원 중 PostgreSQL 컨테이너의 루프백 제외 송신량을 비교합니다. 실행 명령 처리 시간과 배경 트래픽이 포함됩니다. 각 부하에서 한 번 측정하므로 운영 RTO나 RPO를 판정할 수 없으며 외부 서비스 호출 여부도 별도로 확인해야 합니다.

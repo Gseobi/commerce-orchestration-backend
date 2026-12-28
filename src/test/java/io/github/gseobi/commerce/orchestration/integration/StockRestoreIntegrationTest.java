@@ -3,9 +3,6 @@ package io.github.gseobi.commerce.orchestration.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
@@ -244,22 +241,14 @@ class StockRestoreIntegrationTest {
                 .isEqualTo(extraRows + 1L);
         verifyV44Recovery(restored);
 
-        String report = """
-                ### V44 isolated restore (one sample per load)
-
-                | Pending failures | Archive bytes | pg_dump ms | pg_restore ms | Non-loopback TX bytes during restore |
-                |---:|---:|---:|---:|---:|
-                """ + baseline.row(1) + loaded.row(extraRows + 1);
-        System.out.println(report);
-        String summary = System.getenv("GITHUB_STEP_SUMMARY");
-        if (summary != null && !summary.isBlank()) {
-            Files.writeString(Path.of(summary), report, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-        }
+        baseline.report(1);
+        loaded.report(extraRows + 1);
     }
 
     private record Sample(long bytes, long dumpMillis, long restoreMillis, long transmitted) {
-        String row(int pending) {
-            return "| %d | %d | %d | %d | %d |%n".formatted(pending, bytes, dumpMillis, restoreMillis, transmitted);
+        void report(int pending) {
+            System.out.printf(java.util.Locale.ROOT, "RESTORE_V44 %d %d %d %d %d%n",
+                    pending, bytes, dumpMillis, restoreMillis, transmitted);
         }
     }
 
