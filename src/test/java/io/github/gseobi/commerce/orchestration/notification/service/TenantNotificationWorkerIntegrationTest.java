@@ -1,11 +1,13 @@
 package io.github.gseobi.commerce.orchestration.notification.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.gseobi.commerce.orchestration.integration.TestcontainersIntegrationSupport;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantApplication;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantRegistrationCommand;
 import io.github.gseobi.commerce.orchestration.merchant.api.StoreRegistrationCommand;
+import io.github.gseobi.commerce.orchestration.notification.api.TenantNotificationQuietHours;
 import io.github.gseobi.commerce.orchestration.notification.api.TenantNotificationRecipientBindings;
 import io.github.gseobi.commerce.orchestration.notification.api.TenantNotificationTransport;
 import io.github.gseobi.commerce.orchestration.notification.api.TenantNotificationTransport.Delivery;
@@ -17,6 +19,8 @@ import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementOutbox;
 import io.github.gseobi.commerce.orchestration.settlement.api.TenantSettlementRequests;
 import java.math.BigDecimal;
+import java.time.LocalTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -40,6 +44,7 @@ class TenantNotificationWorkerIntegrationTest extends TestcontainersIntegrationS
     private static final UUID RECIPIENT = UUID.fromString("7f44a06b-e5f8-4f56-ac65-b99f636ec662");
 
     @Autowired private TenantNotificationWorker worker;
+    @Autowired private TenantNotificationQuietHours quietHours;
     @Autowired private TenantNotificationRecipientBindings recipients;
     @Autowired private TenantNotificationDeliveryStore store;
     @Autowired private TenantSettlementOutbox outbox;
@@ -138,7 +143,7 @@ class TenantNotificationWorkerIntegrationTest extends TestcontainersIntegrationS
         jdbc.update("update notification_events set lease_until = current_timestamp where id = ?",
                 claimed.request().notificationId());
 
-        assertThat(store.canDispatch(claimed)).isFalse();
+        assertThat(store.checkDispatch(claimed)).isEqualTo(TenantNotificationDeliveryStore.DispatchCheck.INACTIVE);
         assertThat(store.complete(claimed, NotificationEventStatus.SENT, null, 0, null)).isFalse();
         assertThat(store.expireClaims(20)).isOne();
         assertThat(store.complete(claimed, NotificationEventStatus.SENT, null, 0, null)).isFalse();
@@ -172,6 +177,60 @@ class TenantNotificationWorkerIntegrationTest extends TestcontainersIntegrationS
     }
 
     @Test
+    void localTimeWindowIncludesStartExcludesEndAndSpansMidnight() {
+        assertThat(quietAt("2026-01-10T12:59:59Z", "Asia/Seoul", "22:00", "07:00")).isFalse();
+        assertThat(quietAt("2026-01-10T13:00:00Z", "Asia/Seoul", "22:00", "07:00")).isTrue();
+        assertThat(quietAt("2026-01-10T15:00:00Z", "Asia/Seoul", "22:00", "07:00")).isTrue();
+        assertThat(quietAt("2026-01-10T22:00:00Z", "Asia/Seoul", "22:00", "07:00")).isFalse();
+        assertThat(quietAt("2026-01-10T13:00:00Z", "UTC", "22:00", "07:00")).isFalse();
+        // The repeated local 01:30 occurs twice on the New York autumn transition.
+        assertThat(quietAt("2026-11-01T05:30:00Z", "America/New_York", "01:00", "02:00")).isTrue();
+        assertThat(quietAt("2026-11-01T06:30:00Z", "America/New_York", "01:00", "02:00")).isTrue();
+    }
+
+    private boolean quietAt(String instant, String zone, String start, String end) {
+        return jdbc.queryForObject("select tenant_notification_quiet_at(?::timestamptz, ?, ?::time, ?::time)",
+                Boolean.class, instant, zone, start, end);
+    }
+
+    private void pauseNow(long merchant) {
+        var now = jdbc.queryForObject("select (statement_timestamp() at time zone 'UTC')::time",
+                (rs, row) -> rs.getObject(1, LocalTime.class)).truncatedTo(ChronoUnit.MINUTES);
+        quietHours.configure(merchant, now.minusHours(1), now.plusHours(1));
+    }
+
+    @Test
+    void pausedMerchantDoesNotBlockUnrestrictedMerchantOrConsumeAttempts() {
+        var event = prepareIntent();
+        long merchant = event.merchantId();
+        assertThatThrownBy(() -> quietHours.configure(merchant, LocalTime.NOON, LocalTime.NOON))
+                .isInstanceOf(IllegalArgumentException.class);
+        pauseNow(merchant);
+        assertThat(worker.processNext(unexpectedDispatch())).isFalse();
+        assertThat(intentStatus()).isEqualTo("READY");
+        assertThat(pinnedRecipient()).isNull();
+        var other = prepareIntentWithoutRecipient("OTHER");
+        assertThat(recipients.bind(other.merchantId(), UUID.randomUUID())).isTrue();
+        assertThat(worker.processNext(request -> {
+            assertThat(request.merchantId()).isEqualTo(other.merchantId());
+            return Outcome.ACCEPTED;
+        })).isTrue();
+        quietHours.disable(merchant);
+        assertThat(worker.processNext(request -> {
+            assertThat(request.merchantId()).isEqualTo(merchant);
+            return Outcome.ACCEPTED;
+        })).isTrue();
+    }
+
+    @Test
+    void quietHoursStartingAfterClaimAreCheckedBeforeDispatch() {
+        var event = prepareIntent();
+        var claim = store.claimNext().orElseThrow();
+        pauseNow(event.merchantId());
+        assertThat(store.checkDispatch(claim)).isEqualTo(TenantNotificationDeliveryStore.DispatchCheck.PAUSED);
+    }
+
+    @Test
     void retryAfterRevocationDoesNotRouteToTheReplacement() {
         var event = prepareIntent();
         assertThat(worker.processNext(request -> {
@@ -180,9 +239,15 @@ class TenantNotificationWorkerIntegrationTest extends TestcontainersIntegrationS
         })).isTrue();
         assertThat(pinnedRecipient()).isEqualTo(RECIPIENT);
 
+        pauseNow(event.merchantId());
         assertThat(recipients.revoke(event.merchantId(), RECIPIENT)).isTrue();
         assertThat(recipients.bind(event.merchantId(), UUID.randomUUID())).isTrue();
         makeRetryDue();
+        assertThat(worker.processNext(unexpectedDispatch())).isFalse();
+        assertThat(intentStatus()).isEqualTo("RETRY_SCHEDULED");
+        assertThat(jdbc.queryForObject("select retry_count from notification_events", Integer.class)).isOne();
+        assertThat(pinnedRecipient()).isEqualTo(RECIPIENT);
+        quietHours.disable(event.merchantId());
 
         assertThat(worker.processNext(unexpectedDispatch())).isTrue();
         assertThat(intentStatus()).isEqualTo("MANUAL_INTERVENTION_REQUIRED");
@@ -222,7 +287,11 @@ class TenantNotificationWorkerIntegrationTest extends TestcontainersIntegrationS
     }
 
     private TenantSettlementEvent prepareIntentWithoutRecipient() {
-        long merchantId = merchants.registerMerchant(new MerchantRegistrationCommand("DELIVERY", "Delivery", "UTC")).id();
+        return prepareIntentWithoutRecipient("DELIVERY");
+    }
+
+    private TenantSettlementEvent prepareIntentWithoutRecipient(String code) {
+        long merchantId = merchants.registerMerchant(new MerchantRegistrationCommand(code, "Delivery", "UTC")).id();
         long storeId = merchants.registerStore(new StoreRegistrationCommand(merchantId, "STORE", "Store")).id();
         long orderId = orders.create(merchantId, new CreateTenantOrderCommand(storeId, "fixture",
                 BigDecimal.TEN, "KRW")).orderId();
