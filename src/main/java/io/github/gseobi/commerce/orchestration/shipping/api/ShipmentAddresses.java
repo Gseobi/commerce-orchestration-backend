@@ -17,6 +17,11 @@ public interface ShipmentAddresses {
     /** Rotate the wrapping key without changing the address version or extending retention. */
     void rotateWrappingKey(Snapshot snapshot, String trustedActor) throws GeneralSecurityException;
 
+    record RetentionResult(int inspected, int destroyed, int heldForReview) {}
+
+    /** Review one provider batch, including keys of cancelled shipments. */
+    RetentionResult reconcileKeys(Snapshot snapshot, String trustedActor) throws GeneralSecurityException;
+
     /** Caller must discard and clear plaintext after use. */
     byte[] open(Snapshot snapshot, String trustedActor) throws GeneralSecurityException;
 }

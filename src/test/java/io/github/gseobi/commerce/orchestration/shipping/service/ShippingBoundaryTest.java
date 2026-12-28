@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.gseobi.commerce.orchestration.shipping.api.CarrierPort;
 import java.security.GeneralSecurityException;
 import java.util.HashMap;
+import java.util.Optional;
 import java.util.UUID;
 import javax.crypto.AEADBadTagException;
 import javax.crypto.KeyGenerator;
@@ -90,6 +91,67 @@ class ShippingBoundaryTest {
         assertThatThrownBy(() -> new AddressCipher(keys).seal(scope, new byte[1])).isSameAs(failure);
         assertThat(failure.getSuppressed()).containsExactly(cleanup);
         org.mockito.Mockito.verify(keys).discardUnused(scope, ref);
+    }
+
+    @Test
+    void expiredKeysCannotOpenRestoredSnapshotsAndDisposalCanBeRetried() throws Exception {
+        var keys = new SyntheticAddressKeys();
+        var cipher = new AddressCipher(keys);
+        var scope = new AddressCipher.Scope(1, 2, 3);
+        var envelope = cipher.seal(scope, new byte[] {1});
+        keys.expire(envelope.keyRef());
+        var candidate = keys.inventory(scope, 1).getFirst();
+        assertThatThrownBy(() -> keys.destroyIfEligible(new AddressCipher.Scope(2, 2, 3), candidate, "owner"))
+                .isInstanceOf(GeneralSecurityException.class);
+        assertThatThrownBy(() -> AddressKeyRetention.reconcile(keys, scope, "owner", () -> {
+            throw new IllegalStateException("access revoked");
+        })).isInstanceOf(IllegalStateException.class);
+        assertThat(keys.retainedCount()).isOne();
+        var result = AddressKeyRetention.reconcile(keys, scope, "owner", () -> Optional.of(envelope.keyRef()));
+        assertThat(result.destroyed()).isOne();
+        assertThat(keys.destroyIfEligible(scope, candidate, "owner")).isFalse();
+        assertThat(keys.retainedCount()).isZero();
+        assertThatThrownBy(() -> cipher.open(scope, envelope)).isInstanceOf(GeneralSecurityException.class);
+    }
+
+    @Test
+    void onlyConfirmedUnlinkedAllocationsAreDiscardedAndFailuresRemainRetryable() throws Exception {
+        var keys = org.mockito.Mockito.spy(new SyntheticAddressKeys());
+        var scope = new AddressCipher.Scope(1, 2, 3);
+        var stored = keys.allocate(scope);
+        var unused = keys.allocate(scope);
+        var ambiguous = keys.allocate(scope);
+        keys.markFailedDiscard(scope, stored);
+        keys.markFailedDiscard(scope, unused);
+        var candidate = new AddressKeyRetention.Candidate(unused, AddressKeyRetention.State.CONFIRMED_UNUSED);
+        org.mockito.Mockito.doThrow(new GeneralSecurityException("provider unavailable")).doCallRealMethod()
+                .when(keys).destroyIfEligible(scope, candidate, "owner");
+        assertThatThrownBy(() -> AddressKeyRetention.reconcile(keys, scope, "owner", () -> Optional.of(stored)))
+                .isInstanceOf(GeneralSecurityException.class);
+        assertThat(keys.retainedCount()).isEqualTo(3);
+        var retry = AddressKeyRetention.reconcile(keys, scope, "owner", () -> Optional.of(stored));
+        assertThat(retry.inspected()).isEqualTo(3);
+        assertThat(retry.destroyed()).isOne();
+        assertThat(retry.heldForReview()).isEqualTo(2);
+        assertThat(keys.resolve(scope, stored)).isNotNull();
+        assertThat(keys.resolve(scope, ambiguous)).isNotNull();
+        assertThatThrownBy(() -> keys.resolve(scope, unused)).isInstanceOf(GeneralSecurityException.class);
+    }
+
+    @Test
+    void unresolvedAllocationsCannotStarveLaterExpiredKeys() throws Exception {
+        var keys = new SyntheticAddressKeys();
+        var scope = new AddressCipher.Scope(1, 2, 3);
+        for (int i = 0; i < 32; i++) {
+            keys.allocate(scope);
+        }
+        keys.expire(keys.allocate(scope));
+        var first = AddressKeyRetention.reconcile(keys, scope, "owner", Optional::empty);
+        assertThat(first.heldForReview()).isEqualTo(32);
+        assertThat(first.destroyed()).isZero();
+        var next = AddressKeyRetention.reconcile(keys, scope, "owner", Optional::empty);
+        assertThat(next.destroyed()).isOne();
+        assertThat(keys.retainedCount()).isEqualTo(32);
     }
 
     @Test
