@@ -104,6 +104,7 @@ export async function exercise() {
     await wait('매장 연결')
     async function connect(store) {
       fill('가맹점 ID', '1')
+      await sleep(20)
       fill('매장 ID', store)
       await sleep(20)
       click('매장 연결')
@@ -120,8 +121,14 @@ export async function exercise() {
     doc.querySelector('#merchant-stock .results button').click()
     await sleep(20)
     for (const result of ['다른 변경', '저장했습니다']) {
+      const previous = doc.querySelector('input[name=reference]')
       click('조회')
-      await wait('전표 번호')
+      for (let i = 0; i < 100; i++) {
+        const next = doc.querySelector('input[name=reference]:enabled')
+        if (next && next !== previous) break
+        await sleep(20)
+      }
+      check(doc.querySelector('input[name=reference]:enabled') && !previous?.isConnected, 'stock form not refreshed')
       fill('변동 수량', '2')
       fill('전표 번호', 'IN-1')
       await wait('보유 10 → 12개')
