@@ -94,6 +94,32 @@ class ShipmentAddressService implements ShipmentAddresses {
         provider().rewrap(scope(s), reference, actor);
     }
 
+    @Override
+    public RetentionResult reconcileKeys(Snapshot s, String actor) throws GeneralSecurityException {
+        transactions.executeWithoutResult(tx -> authorizeRetention(s, actor));
+        if (!(provider() instanceof AddressKeyRetention.Inventory inventory)) {
+            throw new GeneralSecurityException("Address key inventory unavailable");
+        }
+        return AddressKeyRetention.reconcile(inventory, scope(s), actor, () -> transactions.execute(tx -> {
+            authorizeRetention(s, actor);
+            return jdbc.queryForList("""
+                    select key_ref from tenant_shipment_addresses
+                    where merchant_id = ? and order_id = ? and shipment_id = ? and address_version = ?
+                    """, UUID.class, s.merchantId(), s.orderId(), s.shipmentId(), s.version())
+                    .stream().findFirst();
+        }));
+    }
+
+    private void authorizeRetention(Snapshot s, String actor) {
+        access.authorize(s.merchantId(), actor, MerchantPermission.WRITE);
+        var rows = jdbc.queryForList("""
+                select id from tenant_shipments where merchant_id = ? and order_id = ? and id = ? for share
+                """, Long.class, s.merchantId(), s.orderId(), s.shipmentId());
+        if (rows.isEmpty()) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE);
+        }
+    }
+
     private void verifyDisclosure(Snapshot s, String actor, AddressCipher.Envelope envelope) {
         authorize(s, actor, false);
         var matches = jdbc.queryForList("""
