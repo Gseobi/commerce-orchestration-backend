@@ -39,10 +39,19 @@ export async function exercise() {
     function layout(name) {
       const root = doc.documentElement
       check(win.innerWidth === width && root.scrollWidth <= root.clientWidth, name + ' overflow')
-      const rects = all('button, input, select').filter(el => el.offsetWidth).map(el => el.getBoundingClientRect())
-      rects.forEach((a, i) => {
-        check(!rects.slice(i + 1).some(b => Math.min(a.right, b.right) > Math.max(a.left, b.left) + 1 &&
-          Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) + 1), name + ' overlapping controls')
+      // Chrome may retain layout boxes inside a collapsed details element.
+      const controls = all('button, input, select').filter(el => el.checkVisibility({
+        contentVisibilityAuto: true, visibilityProperty: true,
+      }) && !el.closest('details:not([open])'))
+      const label = el => el.name || el.innerText.slice(0, 24) || el.tagName
+      controls.forEach((el, i) => {
+        const a = el.getBoundingClientRect()
+        for (const other of controls.slice(i + 1)) {
+          const b = other.getBoundingClientRect()
+          const dx = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+          const dy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+          check(dx <= 1 || dy <= 1, name + ' overlap ' + label(el) + ' / ' + label(other) + ' ' + dx + 'x' + dy)
+        }
       })
     }
     let attempts = 0
