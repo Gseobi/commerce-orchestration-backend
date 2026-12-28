@@ -26,6 +26,7 @@ import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApproval
 import io.github.gseobi.commerce.orchestration.payment.api.TenantPaymentApprovalVerifier.Unknown;
 import io.github.gseobi.commerce.orchestration.outbox.api.TenantSettlementEvent;
 import io.github.gseobi.commerce.orchestration.settlement.api.TenantSettlementRequests;
+import io.github.gseobi.commerce.orchestration.shipping.api.RedispatchCommand;
 import io.github.gseobi.commerce.orchestration.shipping.api.RedispatchEvidenceReader;
 import io.github.gseobi.commerce.orchestration.shipping.api.RedispatchEvidenceReader.Carrier;
 import io.github.gseobi.commerce.orchestration.shipping.api.RedispatchEvidenceReader.Payment;
@@ -44,6 +45,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -531,6 +535,121 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
         assertThat(jdbc.queryForList("select status from tenant_shipments where order_id = ?", String.class,
                 payment.order())).containsExactly("CANCELLED");
         assertThat(stockMovements(line)).containsExactly("RESERVED", "COMMITTED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void concurrentRedispatchCreatesOnlyOneSuccessorAndNeverRepeatsCommerceEffects(
+            boolean sameKey, @Autowired RedispatchCommand command, @Autowired ShipmentPreparation shipping,
+            @Autowired MerchantMembershipRepository memberships) throws Exception {
+        var line = preparedLine();
+        var payment = line.payment();
+        long merchant = payment.merchant();
+        long order = payment.order();
+        memberships.saveAndFlush(new MerchantMembership(merchant, "operator", MembershipRole.OPERATOR));
+        memberships.saveAndFlush(new MerchantMembership(merchant, "viewer", MembershipRole.VIEWER));
+        when(verifier.verify(any())).thenAnswer(call ->
+                Optional.of(new Evidence(call.getArgument(0), "fixture-redispatch-command")));
+        confirm(payment);
+        Long settlementEvent = jdbc.queryForObject("select id from outbox_events where order_id = ?", Long.class, order);
+        var first = shipping.prepare(merchant, "operator", order, UUID.randomUUID());
+        long source = first.shipmentId();
+        assertThat(shipping.cancel(merchant, "operator", source, UUID.randomUUID())).isTrue();
+
+        UUID key = UUID.randomUUID();
+        assertError(() -> command.redispatch(merchant, "viewer", order, source, key, "replacement"),
+                ErrorCode.FORBIDDEN);
+        verifyNoInteractions(redispatchEvidence);
+        assertError(() -> command.redispatch(merchant, "operator", order, source, key, "replacement"),
+                ErrorCode.INVALID_ORDER_STATE);
+        when(redispatchEvidence.read(any())).thenAnswer(call -> new Snapshot(call.getArgument(0),
+                Payment.REFUNDED_OR_REVERSED, Carrier.NOT_ACCEPTED, Instant.now().plusSeconds(120)));
+        assertError(() -> command.redispatch(merchant, "operator", order, source, key, "replacement"),
+                ErrorCode.INVALID_ORDER_STATE);
+        when(redispatchEvidence.read(any())).thenAnswer(call -> new Snapshot(call.getArgument(0),
+                Payment.APPROVED_UNREFUNDED, Carrier.NOT_ACCEPTED, Instant.EPOCH));
+        assertError(() -> command.redispatch(merchant, "operator", order, source, key, "replacement"),
+                ErrorCode.INVALID_ORDER_STATE);
+        assertThat(jdbc.queryForObject("select count(*) from tenant_shipments", Long.class)).isOne();
+
+        when(redispatchEvidence.read(any())).thenAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return new Snapshot(call.getArgument(0), Payment.APPROVED_UNREFUNDED, Carrier.NOT_ACCEPTED,
+                    Instant.now().plusSeconds(120));
+        });
+        var start = new CyclicBarrier(2);
+        UUID otherKey = sameKey ? key : UUID.randomUUID();
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var left = workers.submit(() -> attemptRedispatch(command, merchant, order, source, key, start));
+            var right = workers.submit(() -> attemptRedispatch(command, merchant, order, source, otherKey, start));
+            var a = left.get(30, TimeUnit.SECONDS);
+            var b = right.get(30, TimeUnit.SECONDS);
+            if (sameKey) {
+                assertThat(a).isPresent().isEqualTo(b);
+            } else {
+                assertThat(a.isPresent()).isNotEqualTo(b.isPresent());
+            }
+            var successor = a.or(() -> b).orElseThrow();
+            UUID winner = a.isPresent() ? key : otherKey;
+            assertThat(successor.shipmentId()).isNotEqualTo(source);
+            assertThat(successor.parcelId()).isNotEqualTo(first.parcelId());
+            assertThat(jdbc.queryForList("select status from tenant_shipments where order_id = ? order by id",
+                    String.class, order)).containsExactly("CANCELLED", "PREPARED");
+            assertThat(jdbc.queryForObject("""
+                    select count(*) from tenant_shipments
+                    where id = ? and previous_shipment_id = ? and redispatch_reason = 'replacement'
+                      and request_id = ? and prepared_by = 'operator' and evidence_id is not null
+                      and evidence_valid_until is not null
+                    """, Long.class, successor.shipmentId(), source, winner)).isOne();
+            assertThat(jdbc.queryForList("""
+                    select parcel_id from tenant_parcel_lines
+                    where order_id = ? and sku_id = ? and quantity = 2 order by parcel_id
+                    """, Long.class, order, line.sku())).containsExactly(first.parcelId(), successor.parcelId());
+
+            org.mockito.Mockito.reset(redispatchEvidence);
+            assertThat(command.redispatch(merchant, "operator", order, source, winner, "replacement"))
+                    .isEqualTo(successor);
+            verifyNoInteractions(redispatchEvidence);
+            assertError(() -> command.redispatch(merchant, "operator", order, source, winner, "changed"),
+                    ErrorCode.INVALID_ORDER_STATE);
+            assertError(() -> shipping.prepare(merchant, "operator", order, winner), ErrorCode.INVALID_ORDER_STATE);
+            assertThatThrownBy(() -> jdbc.update("""
+                    update tenant_shipments set status = 'CANCELLED', cancelled_by = 'operator',
+                        cancellation_id = ?, cancelled_at = statement_timestamp(), redispatch_reason = 'changed'
+                    where id = ?
+                    """, UUID.randomUUID(), successor.shipmentId()))
+                    .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+            assertThat(shipping.cancel(merchant, "operator", successor.shipmentId(), UUID.randomUUID())).isTrue();
+            assertThat(command.redispatch(merchant, "operator", order, source, winner, "replacement"))
+                    .isEqualTo(successor);
+            assertError(() -> shipping.prepare(merchant, "operator", order, UUID.randomUUID()),
+                    ErrorCode.INVALID_ORDER_STATE);
+            assertThat(shipping.checkRedispatch(merchant, "operator", order, source))
+                    .isEqualTo(ShipmentPreparation.RedispatchCheck.BLOCKED);
+            assertThat(shipping.checkRedispatch(merchant, "operator", order, successor.shipmentId()))
+                    .isEqualTo(ShipmentPreparation.RedispatchCheck.EXTERNAL_VERIFICATION_REQUIRED);
+        }
+        assertThat(jdbc.queryForList("select status from payments where order_id = ?", String.class, order))
+                .containsExactly("APPROVED");
+        assertThat(approvalAudits()).isOne();
+        assertThat(balance(line)).contains(new StockBalance(8, 0));
+        assertThat(stockMovements(line)).containsExactly("RESERVED", "COMMITTED");
+        assertThat(jdbc.queryForList("select id from outbox_events where order_id = ?", Long.class, order))
+                .containsExactly(settlementEvent);
+        Awaitility.await().atMost(awaitTimeout()).untilAsserted(() ->
+                assertThat(jdbc.queryForList("select status from settlements where order_id = ?", String.class, order))
+                        .containsExactly("REQUESTED"));
+    }
+
+    private Optional<ShipmentPreparation.Prepared> attemptRedispatch(RedispatchCommand command, long merchant,
+            long order, long source, UUID key, CyclicBarrier start) throws Exception {
+        start.await(10, TimeUnit.SECONDS);
+        try {
+            return Optional.of(command.redispatch(merchant, "operator", order, source, key, "replacement"));
+        } catch (BusinessException rejected) {
+            assertThat(rejected.getErrorCode()).isEqualTo(ErrorCode.INVALID_ORDER_STATE);
+            return Optional.empty();
+        }
     }
 
     @Test

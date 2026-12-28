@@ -27,10 +27,12 @@ class StockRestoreIntegrationTest {
             DockerImageName.parse("postgres:16-alpine")).withDatabaseName("stock_source");
 
     @ParameterizedTest
-    @ValueSource(strings = {"29", "30", "32", "33", "34", "35", "36", "40", "44"})
+    @ValueSource(strings = {"29", "30", "32", "33", "34", "35", "36", "40", "44", "46"})
     void restoresSeparateDatabaseAndPreservesDeliveryState(String version) throws Exception {
         boolean shipping = Integer.parseInt(version) >= 32;
         boolean cancelled = Integer.parseInt(version) >= 33;
+        boolean redispatch = "46".equals(version);
+        boolean measureLoad = "44".equals(version);
         String sourceName = "source_v" + version;
         String targetName = "restored_v" + version;
         run("createdb", "-U", DB.getUsername(), sourceName);
@@ -39,7 +41,7 @@ class StockRestoreIntegrationTest {
         var original = new JdbcTemplate(source);
         seed(original);
         if (!"29".equals(version)) {
-            Flyway.configure().dataSource(source).target(version).load().migrate();
+            Flyway.configure().dataSource(source).target(redispatch ? "45" : version).load().migrate();
             assertThat(original.queryForObject("select options::text from catalog_skus", String.class)).isEqualTo("{}");
             original.update("""
                     insert into catalog_skus(id,merchant_id,product_id,sku_code,unit_price,currency,options)
@@ -121,7 +123,19 @@ class StockRestoreIntegrationTest {
         if (dashboard) {
             seedV44Recovery(original);
         }
-        var baseline = restore(sourceName, targetName, dashboard);
+        if (redispatch) {
+            // Migrate a populated V45 database so V46 must preserve the original cancellation and audit.
+            assertThat(original.update("""
+                    insert into legacy_payment_reviews(request_id, order_id, state_since, review_reason,
+                        total_amount, currency, operator_id, evidence_id, finding)
+                    select gen_random_uuid(), order_id, state_since, review_reason,
+                        total_amount, currency, gen_random_uuid(), gen_random_uuid(), 'INCONCLUSIVE'
+                    from legacy_payment_review_candidates where order_id = 3
+                    """)).isOne();
+            Flyway.configure().dataSource(source).target(version).load().migrate();
+            seedRedispatch(original);
+        }
+        var baseline = restore(sourceName, targetName, measureLoad);
         var restored = new JdbcTemplate(database(targetName));
         assertThat(restored.queryForObject("""
                 select version from flyway_schema_history where success order by installed_rank desc limit 1
@@ -185,11 +199,16 @@ class StockRestoreIntegrationTest {
                     "tenant_payment_approval_requests", "tenant_toss_confirmation_claims", "inventory_manual_adjustments"));
             verifyV44Recovery(restored);
         }
+        if (redispatch) {
+            tables.add("legacy_payment_reviews");
+            verifyRedispatch(restored);
+        }
         for (String table : tables) {
             String sql = "select row_to_json(t)::text from " + table + " t order by 1";
             var rows = original.queryForList(sql, String.class);
             boolean twoRows = List.of("tenant_consumer_failures", "tenant_shipment_address_audit").contains(table)
                     || (Integer.parseInt(version) >= 36 && List.of("orders", "tenant_recovery_policies").contains(table))
+                    || (redispatch && List.of("tenant_shipments", "tenant_parcels", "tenant_parcel_lines").contains(table))
                     || (table.equals("catalog_skus") && !version.equals("29"))
                     || (table.equals("inventory_stock_movements") && shipping);
             int expected = twoRows ? 2 : 1;
@@ -215,9 +234,37 @@ class StockRestoreIntegrationTest {
         assertThat(restored.queryForObject("select status from stock_shortage_notification_inbox", String.class))
                 .isEqualTo("REVIEW");
         System.out.printf("V%s pg_restore_ms=%d verified_tables=%d%n", version, baseline.restoreMillis(), tables.size());
-        if (dashboard) {
+        if (measureLoad) {
             compareQueueLoads(original, sourceName, baseline);
         }
+    }
+
+    private static void seedRedispatch(JdbcTemplate db) {
+        long shipment = db.queryForObject("""
+                insert into tenant_shipments(merchant_id, order_id, store_id, request_id, prepared_by,
+                    previous_shipment_id, redispatch_reason, evidence_id, evidence_valid_until)
+                values (1,1,1,gen_random_uuid(),'ops',1,'REPLACEMENT',gen_random_uuid(),now() + interval '5 minutes')
+                returning id
+                """, Long.class);
+        long parcel = db.queryForObject("""
+                insert into tenant_parcels(merchant_id, order_id, shipment_id) values(1,1,?) returning id
+                """, Long.class, shipment);
+        db.update("insert into tenant_parcel_lines values(1,1,?,1,2)", parcel);
+    }
+
+    private static void verifyRedispatch(JdbcTemplate db) {
+        assertThat(db.queryForObject("""
+                select count(*) from tenant_shipments successor
+                join tenant_shipments cancelled on cancelled.id = successor.previous_shipment_id
+                where successor.status = 'PREPARED' and cancelled.status = 'CANCELLED'
+                """, Long.class)).isOne();
+        assertThatThrownBy(() -> db.update("""
+                update tenant_shipments set status = 'CANCELLED', cancelled_by = 'operator',
+                    cancelled_at = now(), cancellation_id = gen_random_uuid(), redispatch_reason = 'tampered'
+                where previous_shipment_id is not null
+                """)).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> db.update("delete from legacy_payment_reviews"))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     private static void compareQueueLoads(JdbcTemplate original, String sourceName, Sample baseline) throws Exception {
