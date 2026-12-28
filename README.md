@@ -36,7 +36,7 @@
 | 영역 | 제공 범위 |
 |---|---|
 | [주문별 복구 정책](docs/productization/recovery-and-redispatch.md) | `GET·PUT /api/merchants/{merchantId}/recovery-policy`로 신규 주문의 정산 재시도 한도를 관리합니다. READ 권한으로 `GET /api/merchants/{merchantId}/orders/{orderId}/recovery-decisions`에서 판단 사유와 처리자를 확인합니다. |
-| [출고 준비와 배송지 보호](docs/productization/tenant-shipping-tracking-contract.md) | 내부 API로 출고 준비 상태를 조회하고 접수 전에 취소할 수 있습니다. 재출고는 환불 여부와 기존 접수 여부를 확인할 때까지 차단합니다. 내부 서비스는 준비된 출고에 한해 암호문을 저장하고 복호화 전에 열람 요청을 기록합니다. 운송사 응답 유실 시 원래 요청으로 조회하는 모의 테스트를 제공합니다. 운영 키 관리 서비스와 실주소 입력 경로는 연결하지 않았습니다. |
+| [출고 준비와 배송지 보호](docs/productization/tenant-shipping-tracking-contract.md) | 내부 API로 출고 준비 상태를 조회하고 접수 전에 취소할 수 있습니다. [재출고 준비](docs/productization/recovery-and-redispatch.md)는 미환불·미접수 증거를 재확인하며 운영 증거 어댑터가 없으면 차단합니다. 내부 서비스는 준비된 출고에 한해 암호문을 저장하고 복호화 전에 열람 요청을 기록합니다. 운송사 응답 유실 시 원래 요청으로 조회하는 모의 테스트를 제공합니다. 운영 키 관리 서비스와 실주소 입력 경로는 연결하지 않았습니다. |
 | 재고 발행 복구 | [재고 부족 발행 실패 목록과 재등록](docs/productization/tenant-stock-shortage.md#kafka-발행-실패-복구)을 가맹점 권한과 버전으로 제어합니다. |
 | 웹훅 수동 확인 | OIDC READ 권한으로 [REVIEW 목록](docs/productization/stock-webhook.md#수동-확인-목록)을 조회하고 WRITE 권한으로 확인을 기록합니다. |
 | 가맹점 API | OIDC로 스토어·주문 헤더·정산 DLQ를 조회하고 주문을 생성·결제 전 취소하거나 정산 DLQ를 재등록합니다. 조회는 READ, 변경은 WRITE membership을 확인합니다. [Membership 초대 수락](docs/productization/tenant-invitation-http-contract.md)은 OIDC로 확인된 수신자에게 열려 있습니다. |
