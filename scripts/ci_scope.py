@@ -19,6 +19,7 @@ INTEGRATION_OWNERS = {
     # Dedicated infrastructure probes run on direct changes and full builds only.
     "PoolPressureIntegrationTest": set(),
     "BrokerRecoveryIntegrationTest": set(),
+    "CombinedPressureIntegrationTest": set(),
     "CommerceOwnershipMigrationIntegrationTest": set(),
     "StockRestoreIntegrationTest": {"catalog", "inventory", "notification", "outbox", "shipping", "merchant", "order"},
     "IntegrationSchemaValidationSmokeTest": set(),
@@ -198,6 +199,7 @@ PROBES = {
     "config.SchedulerPressureTest": ("PROBE_SCHED", "normal_us blocked_us isolated_us recovery_us busy_us window_us"),
     "integration.PoolPressureIntegrationTest": ("PROBE_DB", "normal_p95_us saturated_p95_us recovery_p95_us peak_waiters final_active final_waiters"),
     "integration.BrokerRecoveryIntegrationTest": ("PROBE_KAFKA", "records baseline_us paused_us recovery_us resumed_us"),
+    "integration.CombinedPressureIntegrationTest": ("PROBE_COMBINED", "records paused_us db_batch_us peak_waiters recovery_us final_lag heap_before_KiB heap_after_KiB gc_count gc_ms"),
 }
 
 

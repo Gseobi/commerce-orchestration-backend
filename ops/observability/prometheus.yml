@@ -1,0 +1,14 @@
+# Run Prometheus in the application's network namespace.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 5s
+  evaluation_interval: 30s
+
+rule_files:
+  - rules.yml
+
+scrape_configs:
+  - job_name: commerce
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['127.0.0.1:9464']

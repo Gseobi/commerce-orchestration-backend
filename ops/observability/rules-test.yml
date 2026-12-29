@@ -1,0 +1,84 @@
+rule_files:
+  - rules.yml
+evaluation_interval: 30s
+tests:
+  - name: sustained problems fire and clear after recovery
+    interval: 30s
+    input_series:
+      - series: 'up{job="commerce",instance="offline"}'
+        values: '0+0x24 1+0x15'
+      - series: 'commerce_jvm_heap_used_bytes{job="commerce",instance="app"}'
+        values: '90+0x24 40+0x15'
+      - series: 'commerce_jvm_heap_max_bytes{job="commerce",instance="app"}'
+        values: '100+0x40'
+      - series: 'commerce_scheduler_busy_seconds_total{job="commerce",instance="app",pool="relay"}'
+        values: '0+29x24 696+0x15'
+      - series: 'commerce_db_pending{job="commerce",instance="app",pool="db"}'
+        values: '4+0x24 0+0x15'
+      - series: 'commerce_db_active{job="commerce",instance="app",pool="db"}'
+        values: '2+0x24 1+0x15'
+      - series: 'commerce_db_max{job="commerce",instance="app",pool="db"}'
+        values: '2+0x40'
+      - series: 'commerce_kafka_publish_total{job="commerce",instance="app",outcome="failure"}'
+        values: '0+1x24 24+0x15'
+    alert_rule_test:
+      - alertname: CommerceScrapeDown
+        eval_time: 12m
+        exp_alerts:
+          - exp_labels: {job: commerce, instance: offline, severity: critical}
+            exp_annotations:
+              summary: 지표 수집이 중단됐습니다. offline의 프로세스와 수집 포트를 확인하세요.
+      - alertname: CommerceHeapPressure
+        eval_time: 12m
+        exp_alerts:
+          - exp_labels: {job: commerce, instance: app, severity: warning}
+            exp_annotations:
+              summary: 힙 사용률이 높습니다. GC 이후 사용량과 할당 추이를 확인하세요.
+      - alertname: CommerceSchedulerBusy
+        eval_time: 12m
+        exp_alerts:
+          - exp_labels: {job: commerce, instance: app, severity: warning, pool: relay}
+            exp_annotations:
+              summary: relay 작업자 점유율이 높습니다. 작업 지연과 외부 응답 대기를 확인하세요.
+      - alertname: CommercePoolSaturated
+        eval_time: 12m
+        exp_alerts:
+          - exp_labels: {job: commerce, instance: app, severity: warning, pool: db}
+            exp_annotations:
+              summary: db 연결 풀이 포화됐습니다. 장기 트랜잭션과 잠금 대기를 확인하세요.
+      - alertname: CommerceKafkaPublishFailures
+        eval_time: 12m
+        exp_alerts:
+          - exp_labels: {job: commerce, instance: app, severity: warning, outcome: failure}
+            exp_annotations:
+              summary: Kafka 발행 실패가 이어집니다. 브로커 연결과 미발행 이벤트를 확인하세요.
+      - alertname: CommerceScrapeDown
+        eval_time: 1m
+        exp_alerts: []
+      - alertname: CommerceHeapPressure
+        eval_time: 1m
+        exp_alerts: []
+      - alertname: CommerceSchedulerBusy
+        eval_time: 1m
+        exp_alerts: []
+      - alertname: CommercePoolSaturated
+        eval_time: 1m
+        exp_alerts: []
+      - alertname: CommerceKafkaPublishFailures
+        eval_time: 1m
+        exp_alerts: []
+      - alertname: CommerceScrapeDown
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: CommerceHeapPressure
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: CommerceSchedulerBusy
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: CommercePoolSaturated
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: CommerceKafkaPublishFailures
+        eval_time: 20m
+        exp_alerts: []

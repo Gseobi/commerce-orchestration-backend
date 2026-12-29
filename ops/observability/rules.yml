@@ -1,0 +1,44 @@
+# Initial rehearsal thresholds. Calibrate against representative traffic before paging.
+groups:
+  - name: commerce
+    rules:
+      - alert: CommerceScrapeDown
+        expr: up{job="commerce"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: '지표 수집이 중단됐습니다. {{ $labels.instance }}의 프로세스와 수집 포트를 확인하세요.'
+      - alert: CommerceHeapPressure
+        expr: |
+          commerce_jvm_heap_used_bytes{job="commerce"}
+          / (commerce_jvm_heap_max_bytes{job="commerce"} > 0) > 0.85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '힙 사용률이 높습니다. GC 이후 사용량과 할당 추이를 확인하세요.'
+      # Single-worker pools only. Busy time includes waiting for I/O.
+      - alert: CommerceSchedulerBusy
+        expr: rate(commerce_scheduler_busy_seconds_total{job="commerce"}[5m]) > 0.90
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.pool }} 작업자 점유율이 높습니다. 작업 지연과 외부 응답 대기를 확인하세요.'
+      - alert: CommercePoolSaturated
+        expr: |
+          commerce_db_pending{job="commerce"} > 0
+          and (commerce_db_active{job="commerce"} >= commerce_db_max{job="commerce"})
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.pool }} 연결 풀이 포화됐습니다. 장기 트랜잭션과 잠금 대기를 확인하세요.'
+      - alert: CommerceKafkaPublishFailures
+        expr: rate(commerce_kafka_publish_total{job="commerce",outcome="failure"}[5m]) > 0.02
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Kafka 발행 실패가 이어집니다. 브로커 연결과 미발행 이벤트를 확인하세요.'
