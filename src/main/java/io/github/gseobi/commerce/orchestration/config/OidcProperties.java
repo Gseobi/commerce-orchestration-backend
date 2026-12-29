@@ -13,6 +13,11 @@ public record OidcProperties(
         @DefaultValue("3s") Duration readTimeout,
         @DefaultValue("5m") Duration cacheTtl
 ) {
+    @Override
+    public String toString() {
+        return "OidcProperties[redacted]";
+    }
+
     public void validate(boolean testProfile, boolean productionProfile) {
         validateEndpoint(issuer, testProfile && !productionProfile);
         validateEndpoint(jwkSetUri, testProfile && !productionProfile);

@@ -8,4 +8,8 @@ public record AppSecurityProperties(
         long accessTokenValiditySeconds,
         String issuer
 ) {
+    @Override
+    public String toString() {
+        return "AppSecurityProperties[redacted]";
+    }
 }
