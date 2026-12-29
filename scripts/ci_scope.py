@@ -16,6 +16,9 @@ TEST = Path("src/test/java") / JAVA
 DOC_ASSETS = {".md", ".png", ".pdf", ".drawio"}
 SHARED = {"common", "config", "architecture", "integration"}
 INTEGRATION_OWNERS = {
+    # Dedicated infrastructure probes run on direct changes and full builds only.
+    "PoolPressureIntegrationTest": set(),
+    "BrokerRecoveryIntegrationTest": set(),
     "CommerceOwnershipMigrationIntegrationTest": set(),
     "StockRestoreIntegrationTest": {"catalog", "inventory", "notification", "outbox", "shipping", "merchant", "order"},
     "IntegrationSchemaValidationSmokeTest": set(),
@@ -189,6 +192,37 @@ def report_restore(suites):
             stream.write(table)
 
 
+# Each sample is emitted by a dedicated test. Do not publish arbitrary test output.
+PROBES = {
+    "config.JvmPressureTest": ("PROBE_JVM", "heap_before_KiB heap_high_KiB rss_KiB gc_count gc_ms batch_p95_us batch_p99_us"),
+    "config.SchedulerPressureTest": ("PROBE_SCHED", "normal_us blocked_us isolated_us recovery_us busy_us window_us"),
+    "integration.PoolPressureIntegrationTest": ("PROBE_DB", "normal_p95_us saturated_p95_us recovery_p95_us peak_waiters final_active final_waiters"),
+    "integration.BrokerRecoveryIntegrationTest": ("PROBE_KAFKA", "records baseline_us paused_us recovery_us resumed_us"),
+}
+
+
+def report_probes(suites):
+    lines = []
+    for suffix, (marker, labels) in PROBES.items():
+        suite = suites.get(f"{PACKAGE}.{suffix}")
+        if suite is None:
+            continue
+        fields = labels.split()
+        samples = [line for output in suite.iter("system-out")
+                   for line in (output.text or "").splitlines() if line.startswith(marker + " ")]
+        if len(samples) != 1 or not re.fullmatch(marker + r"(?: [0-9]{1,19}){%d}" % len(fields), samples[0]):
+            raise SystemExit(f"Missing, duplicate or malformed {marker} sample")
+        values = samples[0].split()[1:]
+        lines.extend([f"### {marker}", "", "| " + " | ".join(fields) + " |",
+                      "|" + "---:|" * len(fields), "| " + " | ".join(values) + " |", ""])
+    if lines:
+        table = "\n".join(lines) + "\n"
+        print(table, end="", flush=True)
+        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with Path(summary).open("a", encoding="utf-8") as stream:
+                stream.write(table)
+
+
 def run(profile, plan):
     selected = plan[profile]
     if plan["mode"] == "docs" or (plan["mode"] == "scoped" and not selected):
@@ -209,6 +243,7 @@ def run(profile, plan):
     print(f"{profile}: {len(suites)} suites, {totals}", flush=True)
     if not totals["tests"] or any(totals[key] for key in ("failures", "errors", "skipped")):
         raise SystemExit(f"{profile}: incomplete or failed verification")
+    report_probes(suites)
     if profile == "integrationTest":
         report_restore(suites)
 

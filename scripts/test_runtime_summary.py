@@ -1,0 +1,33 @@
+import io
+import os
+import unittest
+import xml.etree.ElementTree as ET
+from contextlib import redirect_stdout
+from unittest.mock import patch
+
+from ci_scope import PACKAGE, TEST, classify, report_probes
+
+
+class RuntimeSummaryTests(unittest.TestCase):
+    def emit(self, *lines):
+        suite = ET.Element("testsuite")
+        ET.SubElement(suite, "system-out").text = "\n".join(lines)
+        with patch.dict(os.environ, GITHUB_STEP_SUMMARY=""), redirect_stdout(io.StringIO()) as log:
+            report_probes({f"{PACKAGE}.integration.PoolPressureIntegrationTest": suite})
+            return log.getvalue()
+
+    def test_only_numeric_fields_are_emitted(self):
+        table = self.emit("unrelated message", "PROBE_DB 11 120 10 4 0 0")
+        self.assertNotIn("unrelated", table)
+        self.assertIn("| 11 | 120 | 10 | 4 | 0 | 0 |", table)
+
+    def test_missing_duplicate_and_invalid_samples_rejected(self):
+        sample = "PROBE_DB 11 120 10 4 0 0"
+        for rows in [(), (sample, sample), (sample + " extra",), ("PROBE_DB 1",)]:
+            with self.subTest(rows=rows), self.assertRaises(SystemExit):
+                self.emit(*rows)
+
+    def test_direct_probe_changes_only_select_the_changed_integration(self):
+        for name in ["PoolPressureIntegrationTest", "BrokerRecoveryIntegrationTest"]:
+            plan = classify([str(TEST / "integration" / (name + ".java"))])
+            self.assertEqual(plan["integrationTest"], [f"{PACKAGE}.integration.{name}"])
