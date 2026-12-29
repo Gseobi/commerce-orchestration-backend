@@ -14,4 +14,8 @@ public record PaymentProviderProperties(
         Duration readTimeout,
         String mockFailureToken
 ) {
+    @Override
+    public String toString() {
+        return "PaymentProviderProperties[redacted]";
+    }
 }

@@ -35,14 +35,32 @@ tests:
           - exp_labels: {job: commerce, instance: app, severity: warning}
             exp_annotations:
               summary: 힙 사용률이 높습니다. GC 이후 사용량과 할당 추이를 확인하세요.
+      - alertname: CommerceHeapPressure
+        eval_time: 13m
+        exp_alerts:
+          - exp_labels: {job: commerce, instance: app, severity: warning}
+            exp_annotations:
+              summary: 힙 사용률이 높습니다. GC 이후 사용량과 할당 추이를 확인하세요.
       - alertname: CommerceSchedulerBusy
         eval_time: 16m
         exp_alerts:
           - exp_labels: {job: commerce, instance: app, severity: warning, pool: relay}
             exp_annotations:
               summary: relay 작업자 점유율이 높습니다. 작업 지연과 외부 응답 대기를 확인하세요.
+      - alertname: CommerceSchedulerBusy
+        eval_time: 17m
+        exp_alerts:
+          - exp_labels: {job: commerce, instance: app, severity: warning, pool: relay}
+            exp_annotations:
+              summary: relay 작업자 점유율이 높습니다. 작업 지연과 외부 응답 대기를 확인하세요.
       - alertname: CommercePoolSaturated
         eval_time: 12m
+        exp_alerts:
+          - exp_labels: {job: commerce, instance: app, severity: warning, pool: db}
+            exp_annotations:
+              summary: db 연결 풀이 포화됐습니다. 장기 트랜잭션과 잠금 대기를 확인하세요.
+      - alertname: CommercePoolSaturated
+        eval_time: 13m
         exp_alerts:
           - exp_labels: {job: commerce, instance: app, severity: warning, pool: db}
             exp_annotations:
@@ -82,4 +100,29 @@ tests:
         exp_alerts: []
       - alertname: CommerceKafkaPublishFailures
         eval_time: 20m
+        exp_alerts: []
+  - name: boundary values and transient contention do not page
+    interval: 30s
+    input_series:
+      - series: 'commerce_jvm_heap_used_bytes{job="commerce",instance="app"}'
+        values: '85+0x32'
+      - series: 'commerce_jvm_heap_max_bytes{job="commerce",instance="app"}'
+        values: '100+0x32'
+      - series: 'commerce_scheduler_busy_seconds_total{job="commerce",instance="app",pool="relay"}'
+        values: '0+26.9x32'
+      - series: 'commerce_db_pending{job="commerce",instance="app",pool="db"}'
+        values: '4+0x2 0+0x29'
+      - series: 'commerce_db_active{job="commerce",instance="app",pool="db"}'
+        values: '2+0x32'
+      - series: 'commerce_db_max{job="commerce",instance="app",pool="db"}'
+        values: '2+0x32'
+    alert_rule_test:
+      - alertname: CommerceHeapPressure
+        eval_time: 16m
+        exp_alerts: []
+      - alertname: CommerceSchedulerBusy
+        eval_time: 16m
+        exp_alerts: []
+      - alertname: CommercePoolSaturated
+        eval_time: 2m
         exp_alerts: []

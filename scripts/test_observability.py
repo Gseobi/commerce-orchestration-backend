@@ -24,7 +24,8 @@ class ObservabilityTests(unittest.TestCase):
         names = re.findall(r"- alert: (\w+)", rules)
         self.assertEqual(len(set(names)), 5)
         for name in names:
-            self.assertEqual(cases.count("alertname: " + name), 3)
+            expected = 3 if name in {"CommerceScrapeDown", "CommerceKafkaPublishFailures"} else 5
+            self.assertEqual(cases.count("alertname: " + name), expected)
         queries = [t["expr"] for p in panels for t in p["targets"]]
         for expr in queries:
             self.assertIn('job="commerce"', expr)

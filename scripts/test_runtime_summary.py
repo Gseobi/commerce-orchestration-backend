@@ -9,11 +9,11 @@ from ci_scope import PACKAGE, TEST, classify, report_probes
 
 
 class RuntimeSummaryTests(unittest.TestCase):
-    def emit(self, *lines):
+    def emit(self, *lines, name="PoolPressureIntegrationTest"):
         suite = ET.Element("testsuite")
         ET.SubElement(suite, "system-out").text = "\n".join(lines)
         with patch.dict(os.environ, GITHUB_STEP_SUMMARY=""), redirect_stdout(io.StringIO()) as log:
-            report_probes({f"{PACKAGE}.integration.PoolPressureIntegrationTest": suite})
+            report_probes({f"{PACKAGE}.integration.{name}": suite})
             return log.getvalue()
 
     def test_only_numeric_fields_are_emitted(self):
@@ -31,3 +31,11 @@ class RuntimeSummaryTests(unittest.TestCase):
         for name in ["PoolPressureIntegrationTest", "BrokerRecoveryIntegrationTest"]:
             plan = classify([str(TEST / "integration" / (name + ".java"))])
             self.assertEqual(plan["integrationTest"], [f"{PACKAGE}.integration.{name}"])
+
+    def test_three_combined_trials_required(self):
+        sample = "PROBE_COMBINED 100 10 20 4 300 0 100 110 0 0"
+        name = "CombinedPressureIntegrationTest"
+        self.assertEqual(self.emit(*([sample] * 3), name=name).count("| 100 | 10 |"), 3)
+        for rows in [[sample] * 2, [sample] * 4, [sample, sample, sample + " extra"]]:
+            with self.assertRaises(SystemExit):
+                self.emit(*rows, name=name)

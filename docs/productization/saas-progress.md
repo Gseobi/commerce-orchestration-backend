@@ -57,7 +57,7 @@
 | P5.2 운송사 계약 | 0.5 | [CarrierRecoveryTest](../../src/test/java/io/github/gseobi/commerce/orchestration/shipping/service/CarrierRecoveryTest.java) · 접수 결과 불명 시 조회. 실제 발송 작업 미연결 |
 | P5.3 운송사 추적 | 0 | 실제 어댑터와 콜백 또는 주기 조회 필요 |
 | P5.4 배송 알림 | 0 | 배송 상태 전이와 고객·사업자 알림 필요 |
-| P6.1 운영 관측 | 0.5 | [지표 노출과 경보 설정](../../ops/observability/README.md), 지표 이름 대조 테스트. 실제 수집과 발화 미검증 |
+| P6.1 운영 관측 | 0.5 | [지표 노출과 경보 설정](../../ops/observability/README.md), 지표 이름 대조 테스트. [#159 CI](https://github.com/Gseobi/commerce-orchestration-backend/actions/runs/52450825432)에서 합성 지표 수집·경보 규칙·패널 조회 통과. 운영 전달 미검증 |
 | P6.2 복원 | 0.5 | [StockRestoreIntegrationTest](../../src/test/java/io/github/gseobi/commerce/orchestration/integration/StockRestoreIntegrationTest.java) · V45→V46 전환과 30개 테이블 대조. 서비스 재개·재해 복구 미검증 |
 | P6.3 남용 방지·보존 | 0.5 | [ShippingBoundaryTest](../../src/test/java/io/github/gseobi/commerce/orchestration/shipping/service/ShippingBoundaryTest.java) · 만료 키 폐기·재시도 및 복원 암호문 접근 거부. 요청량 제한과 운영 키 폐기 미검증 |
 | P6.4 운영 절차 | 0 | 개별 절차는 있으나 SLO와 연계한 출시·장애 훈련 미검증 |
@@ -69,7 +69,7 @@
 [#157 CI](https://github.com/Gseobi/commerce-orchestration-backend/actions/runs/52440071553)는 Python 21건, 기본 224건, 통합 261건을 통과했습니다.
 이번 변경은 P6.1만 0.5점 추가합니다. 개별 부하 시험과 복합 시험만으로 운영 용량이나 장애 복구 시간을 확정하지 않습니다.
 
-1. Prometheus 규칙 시험과 Grafana 가져오기를 병렬로 진행하고 실제 지표로 8개 패널을 확인합니다.
+1. Spring Boot 수집 시험과 복합 장애 3회 반복 결과를 확인하고 [운영 인증 점검](../verification/auth-review-159.md)에 따라 배포 자격 증명을 준비합니다.
 2. 격리 환경에서 경보 발생과 해제를 확인하고 복합 부하를 반복 측정해 임계치와 복구 목표를 조정합니다.
 3. 운영 인증과 비밀 저장소를 준비한 후 출시와 복구 절차를 훈련합니다. 계약이 필요한 PG·운송사·유료 채널 시험은 보류합니다.
 

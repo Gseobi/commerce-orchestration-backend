@@ -14,6 +14,7 @@ groups:
           commerce_jvm_heap_used_bytes{job="commerce"}
           / (commerce_jvm_heap_max_bytes{job="commerce"} > 0) > 0.85
         for: 10m
+        keep_firing_for: 1m
         labels:
           severity: warning
         annotations:
@@ -22,6 +23,7 @@ groups:
       - alert: CommerceSchedulerBusy
         expr: rate(commerce_scheduler_busy_seconds_total{job="commerce"}[5m]) > 0.90
         for: 10m
+        keep_firing_for: 1m
         labels:
           severity: warning
         annotations:
@@ -31,6 +33,7 @@ groups:
           commerce_db_pending{job="commerce"} > 0
           and (commerce_db_active{job="commerce"} >= commerce_db_max{job="commerce"})
         for: 2m
+        keep_firing_for: 1m
         labels:
           severity: warning
         annotations:

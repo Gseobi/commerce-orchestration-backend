@@ -20,6 +20,7 @@ INTEGRATION_OWNERS = {
     "PoolPressureIntegrationTest": set(),
     "BrokerRecoveryIntegrationTest": set(),
     "CombinedPressureIntegrationTest": set(),
+    "PrometheusScrapeIntegrationTest": set(),
     "CommerceOwnershipMigrationIntegrationTest": set(),
     "StockRestoreIntegrationTest": {"catalog", "inventory", "notification", "outbox", "shipping", "merchant", "order"},
     "IntegrationSchemaValidationSmokeTest": set(),
@@ -225,11 +226,14 @@ def report_probes(suites):
         fields = labels.split()
         samples = [line for output in suite.iter("system-out")
                    for line in (output.text or "").splitlines() if line.startswith(marker + " ")]
-        if len(samples) != 1 or not re.fullmatch(marker + r"(?: [0-9]{1,19}){%d}" % len(fields), samples[0]):
-            raise SystemExit(f"Missing, duplicate or malformed {marker} sample")
-        values = samples[0].split()[1:]
+        expected = 3 if marker == "PROBE_COMBINED" else 1
+        pattern = marker + r"(?: [0-9]{1,19}){%d}" % len(fields)
+        if len(samples) != expected or not all(re.fullmatch(pattern, row) for row in samples):
+            raise SystemExit(f"Expected {expected} valid {marker} samples")
         lines.extend([f"### {marker}", "", "| " + " | ".join(fields) + " |",
-                      "|" + "---:|" * len(fields), "| " + " | ".join(values) + " |", ""])
+                      "|" + "---:|" * len(fields)])
+        lines.extend("| " + " | ".join(row.split()[1:]) + " |" for row in samples)
+        lines.append("")
     if lines:
         table = "\n".join(lines) + "\n"
         print(table, end="", flush=True)

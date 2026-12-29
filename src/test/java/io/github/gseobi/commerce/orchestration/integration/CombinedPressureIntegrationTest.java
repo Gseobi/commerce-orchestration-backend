@@ -27,9 +27,12 @@ import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.RepetitionInfo;
 import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -46,17 +49,19 @@ class CombinedPressureIntegrationTest {
     private static final KafkaContainer BROKER =
             new KafkaContainer(DockerImageName.parse("apache/kafka-native:3.8.0"));
 
-    private static final TopicPartition PARTITION = new TopicPartition("combined-pressure", 0);
     private static final int WRITERS = 4;
     private static final int RECORDS = 100;
     private final ObjectMapper mapper = new ObjectMapper();
 
-    @Test
+    @RepeatedTest(3)
+    @Execution(ExecutionMode.SAME_THREAD)
     @Timeout(90)
-    void databaseProgressesWhileProducerIsBlockedAndConsumerCatchesUp() throws Exception {
+    void databaseProgressesWhileProducerIsBlockedAndConsumerCatchesUp(RepetitionInfo trial) throws Exception {
+        // Reuse only the infrastructure. Each trial starts at offset zero with a fresh pool and clients.
+        var partition = new TopicPartition("combined-pressure-" + trial.getCurrentRepetition(), 0);
         String bootstrap = BROKER.getBootstrapServers();
         try (var admin = AdminClient.create(Map.of("bootstrap.servers", bootstrap))) {
-            admin.createTopics(List.of(new NewTopic(PARTITION.topic(), 1, (short) 1)))
+            admin.createTopics(List.of(new NewTopic(partition.topic(), 1, (short) 1)))
                     .all().get(15, TimeUnit.SECONDS);
         }
         try (var pool = openPool();
@@ -68,14 +73,15 @@ class CombinedPressureIntegrationTest {
                      "bootstrap.servers", bootstrap, "enable.auto.commit", false),
                      new StringDeserializer(), new StringDeserializer())) {
             try (var connection = pool.getConnection(); var sql = connection.createStatement()) {
-                sql.execute("create table probe_writes (id integer primary key)");
+                sql.execute("create table if not exists probe_writes (id integer primary key)");
+                sql.execute("truncate table probe_writes");
             }
             // Initialize producer id and partition metadata before suspending this private broker.
-            var warmup = producer.send(new ProducerRecord<>(PARTITION.topic(), 0, "probe", "warmup"))
+            var warmup = producer.send(new ProducerRecord<>(partition.topic(), 0, "probe", "warmup"))
                     .get(15, TimeUnit.SECONDS);
             assertThat(warmup.offset()).isZero();
-            consumer.assign(List.of(PARTITION));
-            consumer.seek(PARTITION, 1L);
+            consumer.assign(List.of(partition));
+            consumer.seek(partition, 1L);
             var docker = DockerClientFactory.instance().client();
             var pending = new ArrayList<Future<RecordMetadata>>();
             var before = JvmSample.read();
@@ -101,7 +107,7 @@ class CombinedPressureIntegrationTest {
                         waiters = stats.getThreadsAwaitingConnection();
                         for (int i = 1; i <= RECORDS; i++) {
                             var payload = mapper.writeValueAsString(new TenantSettlementEvent(1, i));
-                            pending.add(producer.send(new ProducerRecord<>(PARTITION.topic(), 0, "probe", payload)));
+                            pending.add(producer.send(new ProducerRecord<>(partition.topic(), 0, "probe", payload)));
                         }
                     }
                     int written = 0;
@@ -117,7 +123,7 @@ class CombinedPressureIntegrationTest {
                 restart = System.nanoTime();
                 docker.unpauseContainerCmd(id).exec();
             }
-            long lag = verifyDelivery(pending, consumer);
+            long lag = verifyDelivery(pending, consumer, partition);
             long recoveryMicros = micros(restart);
             var after = JvmSample.read();
             try (var connection = pool.getConnection(); var sql = connection.createStatement();
@@ -154,8 +160,8 @@ class CombinedPressureIntegrationTest {
         }
     }
 
-    private long verifyDelivery(List<Future<RecordMetadata>> pending, KafkaConsumer<String, String> consumer)
-            throws Exception {
+    private long verifyDelivery(List<Future<RecordMetadata>> pending, KafkaConsumer<String, String> consumer,
+                                TopicPartition partition) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         for (int i = 0; i < RECORDS; i++) {
             var ack = pending.get(i).get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
@@ -171,9 +177,9 @@ class CombinedPressureIntegrationTest {
         }
         assertThat(expected).isEqualTo(RECORDS + 1);
         var timeout = Duration.ofSeconds(5);
-        long end = consumer.endOffsets(List.of(PARTITION), timeout).get(PARTITION);
+        long end = consumer.endOffsets(List.of(partition), timeout).get(partition);
         assertThat(end).isEqualTo(RECORDS + 1L);
-        long lag = end - consumer.position(PARTITION, timeout);
+        long lag = end - consumer.position(partition, timeout);
         assertThat(lag).isZero();
         return lag;
     }
