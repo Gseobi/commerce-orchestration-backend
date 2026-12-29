@@ -20,7 +20,8 @@ class SchedulerPressureTest {
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
 
-        try (var registry = new SimpleMeterRegistry()) {
+        var registry = new SimpleMeterRegistry();
+        try {
             settlement.bindTo(registry);
             settlement.initialize();
             shortage.initialize();
@@ -58,6 +59,7 @@ class SchedulerPressureTest {
             release.countDown();
             settlement.destroy();
             shortage.destroy();
+            registry.close();
         }
     }
 
