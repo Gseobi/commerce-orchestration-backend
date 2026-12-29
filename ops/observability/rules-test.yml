@@ -12,7 +12,8 @@ tests:
       - series: 'commerce_jvm_heap_max_bytes{job="commerce",instance="app"}'
         values: '100+0x40'
       - series: 'commerce_scheduler_busy_seconds_total{job="commerce",instance="app",pool="relay"}'
-        values: '0+29x24 696+0x15'
+        # Allow a full 5m rate window before the 10m pending period.
+        values: '0+29x32 928+0x7'
       - series: 'commerce_db_pending{job="commerce",instance="app",pool="db"}'
         values: '4+0x24 0+0x15'
       - series: 'commerce_db_active{job="commerce",instance="app",pool="db"}'
@@ -35,7 +36,7 @@ tests:
             exp_annotations:
               summary: 힙 사용률이 높습니다. GC 이후 사용량과 할당 추이를 확인하세요.
       - alertname: CommerceSchedulerBusy
-        eval_time: 12m
+        eval_time: 16m
         exp_alerts:
           - exp_labels: {job: commerce, instance: app, severity: warning, pool: relay}
             exp_annotations:
