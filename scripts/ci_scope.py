@@ -91,6 +91,19 @@ def test_classes(root):
 
 
 def classify(paths, root=Path(".")):
+    paths = list(paths)
+    checks = Path("ops/observability")
+    backend = [p for p in paths if not Path(p).is_relative_to(checks)]
+    plan = backend_plan(backend, root)
+    if len(backend) != len(paths) or any(Path(p).name in {
+            "LoopbackMetrics.java", "ci_scope.py", "test_observability.py"} for p in paths):
+        if plan["mode"] == "docs":
+            plan["mode"] = "scoped"
+        plan["observability"] = True
+    return plan
+
+
+def backend_plan(paths, root):
     changed = [Path(path) for path in paths if not is_document(path)
                and not Path(path).is_relative_to("frontend")
                and str(path) != ".github/workflows/frontend.yml"]
@@ -226,6 +239,8 @@ def report_probes(suites):
 
 
 def run(profile, plan):
+    if profile == "test" and plan.get("observability"):
+        subprocess.run(["python3", "ops/observability/smoke.py"], check=True)
     selected = plan[profile]
     if plan["mode"] == "docs" or (plan["mode"] == "scoped" and not selected):
         return
@@ -260,7 +275,7 @@ def main():
         run(args.command, json.loads(plan_file.read_text()))
         return
     if args.full:
-        plan = {"mode": "full", "modules": [], "test": [], "integrationTest": []}
+        plan = {"mode": "full", "modules": [], "test": [], "integrationTest": [], "observability": True}
     else:
         changed = subprocess.check_output(
             ["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD"]

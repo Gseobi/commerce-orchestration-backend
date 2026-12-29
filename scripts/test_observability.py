@@ -32,3 +32,14 @@ class ObservabilityTests(unittest.TestCase):
         source = (MAIN / "config/LoopbackMetrics.java").read_text()
         self.assertEqual(set(re.findall(metrics, rules + "\n".join(queries))),
                          set(re.findall(metrics, source)))
+
+    def test_smoke_scope(self):
+        rules = "ops/observability/rules.yml"
+        plan = classify([rules])
+        self.assertTrue(plan["observability"])
+        self.assertEqual(plan["mode"], "scoped")
+        self.assertEqual(plan["test"] + plan["integrationTest"], [])
+        mixed = classify([rules, "build.gradle"])
+        self.assertTrue(mixed["observability"])
+        self.assertEqual(mixed["mode"], "full")
+        self.assertNotIn("observability", classify(["build.gradle"]))
