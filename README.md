@@ -2,7 +2,7 @@
 
 소규모 사업자가 주문을 받고 재고를 예약한 뒤 결제 결과에 따라 정산과 출고를 준비할 수 있도록 돕는 Spring Boot 기반 이커머스 백엔드입니다.
 
-**#151 · V46 기준** [SaaS 목표 32개](docs/productization/saas-progress.md) 중 7개를 충족하고 16개를 부분 구현했습니다. 가중 점수는 15/32점(46.9%)입니다. [웹 데모 검증](docs/verification/frontend-review-151.md)과 [운영 전 점검](docs/verification/runtime-review-151.md)은 별도로 관리합니다.
+**#157 이후 운영 관측 변경 포함 · V46** [SaaS 목표 32개](docs/productization/saas-progress.md) 중 7개를 충족하고 17개를 부분 구현했습니다. 가중 점수는 15.5/32점(48.4%)입니다. [웹 데모 검증](docs/verification/frontend-review-151.md)과 [운영 전 점검](docs/verification/runtime-review-151.md)은 별도로 관리합니다.
 
 [가맹점 재고 조회 데모](docs/productization/frontend.md)는 React와 TypeScript로 만든 반응형 웹입니다. 인증된 API 모드에서는 상품·SKU 등록, 상품명과 판매 조건 변경, 매장별 최초 재고와 부족 기준 설정, 입출고·실사와 수동 전표 조회를 지원합니다. Node.js 24에서 `cd frontend && npm ci && npm run dev`로 실행하면 서버 없이 샘플 재고를 볼 수 있습니다.
 [가맹점 주문 조회](docs/productization/order-browser.md)에서는 생성 주문 취소, 예약 해제 확인, 내부 결제·정산 상태 조회를 지원합니다.
@@ -168,7 +168,7 @@ draw.io 자산은 [Diagram Guide](/docs/diagrams/README.md) 기준으로 관리�
   전체 관측/복구 흐름은 [Observability Recovery Architecture Diagram](/docs/diagrams/png/commerce_orchestration_observability_recovery_architecture.png)에서 확인할 수 있습니다.
 - 이 지표와 로그는 retry/dead-letter 증가, claim skipped, admin recovery 결과를 확인하기 위한 운영 관측성 기준입니다.
 - alert 후보와 metric tag 기준은 [Observability Alert Candidates & Metric Naming](/docs/operations/observability-alert-candidates.md)에 정리했습니다.
-  Prometheus/Grafana dashboard와 alert rule 구현은 Future Scope입니다.
+  [Prometheus 경보 5개와 Grafana 패널 8개](ops/observability/README.md)를 제공합니다. 로컬 수집 경로는 기본 비활성화하며 운영 배포와 경보 전달은 별도로 검증해야 합니다.
 - 자세한 복구 절차는 [Admin Recovery Runbook](/docs/runbooks/admin-recovery-runbook.md)에서 확인할 수 있습니다.
 
 ---
