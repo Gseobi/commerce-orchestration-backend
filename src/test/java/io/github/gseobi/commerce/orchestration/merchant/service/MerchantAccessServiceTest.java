@@ -68,6 +68,21 @@ class MerchantAccessServiceTest {
     }
 
     @Test
+    void rejectsMembershipOutsideRequestedScopeOrRevokedBeforeAuthorization() {
+        var revoked = new MerchantMembership(1L, "actor-1", MembershipRole.OPERATOR);
+        revoked.revoke();
+        for (var row : java.util.List.of(
+                new MerchantMembership(2L, "actor-1", MembershipRole.OPERATOR),
+                new MerchantMembership(1L, "ACTOR-1", MembershipRole.OPERATOR),
+                revoked)) {
+            when(membershipRepository.findByMerchantIdAndActorIdAndActiveTrue(1L, "actor-1"))
+                    .thenReturn(Optional.of(row));
+            assertForbidden(1L, "actor-1", MerchantPermission.WRITE);
+        }
+        verifyNoInteractions(merchantRepository);
+    }
+
+    @Test
     void missingMembershipIsForbidden() {
         when(membershipRepository.findByMerchantIdAndActorIdAndActiveTrue(1L, "actor-1"))
                 .thenReturn(Optional.empty());

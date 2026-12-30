@@ -39,8 +39,13 @@ final class StrictClaimShapeJwtDecoder implements JwtDecoder {
     }
 
     private boolean validSubject(Object subject) {
-        return subject instanceof String text && text.length() <= MAX_ACTOR_CHARS
-                && text.equals(text.strip()) && validIdentity(text);
+        return subject instanceof String text && text.length() <= MAX_ACTOR_CHARS && validIdentity(text)
+                && !boundarySpace(text.codePointAt(0)) && !boundarySpace(text.codePointBefore(text.length()));
+    }
+
+    private boolean boundarySpace(int point) {
+        // Match merchant identifier boundaries, including non-breaking spaces omitted by strip().
+        return Character.isWhitespace(point) || Character.isSpaceChar(point);
     }
 
     private boolean validAudience(Object audience) {
