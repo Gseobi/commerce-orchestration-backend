@@ -9,9 +9,13 @@ import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.Test;
 
 class SchedulerPressureTest {
+    @AutoClose
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+
     @Test
     void measuresHeadOfLineDelayAndProvesIndependentProgress() throws Exception {
         var config = new SchedulingConfig();
@@ -20,7 +24,6 @@ class SchedulerPressureTest {
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
 
-        var registry = new SimpleMeterRegistry();
         try {
             settlement.bindTo(registry);
             settlement.initialize();
@@ -59,7 +62,6 @@ class SchedulerPressureTest {
             release.countDown();
             settlement.destroy();
             shortage.destroy();
-            registry.close();
         }
     }
 

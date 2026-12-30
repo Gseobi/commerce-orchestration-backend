@@ -4,11 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 class SchedulingConfigTest {
+    @AutoClose
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+
     @Test
     void createsOnlyEnabledWorkerPools() {
         var runner = new ApplicationContextRunner().withUserConfiguration(SchedulingConfig.class);
@@ -60,7 +64,6 @@ class SchedulingConfigTest {
         var scheduler = new MeasuredScheduler("maintenance-");
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
-        var registry = new SimpleMeterRegistry();
         try {
             scheduler.bindTo(registry);
             scheduler.initialize();
@@ -84,7 +87,6 @@ class SchedulingConfigTest {
         } finally {
             release.countDown();
             scheduler.destroy();
-            registry.close();
         }
     }
 }

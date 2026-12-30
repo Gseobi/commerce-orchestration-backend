@@ -144,3 +144,11 @@ Git
 - merchant 간 데이터 격리 위반 가능성
 - 외부 provider 오류의 불명확한 금전 상태
 - unrelated change가 같은 PR에 포함됨
+
+## build-and-test 실패 재발 방지
+
+PR의 최신 커밋과 실패 실행의 SHA를 먼저 대조합니다. 이전 커밋의 실패 기록은 수정 후에도 남습니다. 같은 단계에 표시되는 아래 두 검사는 각각 재현할 수 있습니다.
+
+- Java 테스트 변경 시 JDK 21에서 `./gradlew --no-daemon compileTestJava`로 테스트 소스까지 컴파일합니다. `compileJava`만으로는 #157·#162의 오류가 드러나지 않습니다. 현재 SimpleMeterRegistry에는 AutoCloseable 계약이 없으므로 테스트 인스턴스 필드에 JUnit `@AutoClose`를 적용합니다. 스케줄러 종료와 래치 해제는 기존 finally에서 수행합니다.
+- Prometheus 규칙 또는 시험 데이터 변경 시 Docker 환경에서 `python3 ops/observability/smoke.py --rules-only`를 실행합니다. #159의 CommerceSchedulerBusy는 5분 rate 구간과 10분 지속 조건을 고려해 16분 시점에서 발화를 검사합니다. 운영 기준을 낮추지 않고 입력 표본과 평가 시각을 함께 검토합니다.
+- 두 명령은 로컬 사전 검사입니다. CI에서는 기존 경로로 패널 조회와 선택된 Gradle 시험까지 실행합니다. Docker 이미지 다운로드 오류와 규칙 검증 오류는 promtool 출력으로 구분합니다.

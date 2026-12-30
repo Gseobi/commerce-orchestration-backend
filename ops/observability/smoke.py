@@ -1,4 +1,5 @@
 """Linux Docker smoke test with synthetic data and disposable containers."""
+import argparse
 import base64
 import json
 import math
@@ -97,9 +98,21 @@ def verify():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rules-only", action="store_true",
+                        help="Validate config and replay alerts without launching the live stack")
+    options = parser.parse_args()
     for args in (["check", "config", "prometheus.yml"], ["test", "rules", "rules-test.yml"]):
-        subprocess.run(["docker", "run", "--rm", "-v", MOUNT, "-w", "/checks",
-                        "--entrypoint=/bin/promtool", PROM, *args], check=True)
+        print("promtool", *args, flush=True)
+        result = subprocess.run(["docker", "run", "--rm", "-v", MOUNT, "-w", "/checks",
+                                 "--entrypoint=/bin/promtool", PROM, *args])
+        if result.returncode:
+            print("::error::promtool failed. Reproduce with python3 ops/observability/smoke.py --rules-only",
+                  flush=True)
+            raise SystemExit(result.returncode)
+    if options.rules_only:
+        raise SystemExit(0)
+    print("Starting live Prometheus and Grafana checks", flush=True)
     with ExitStack() as stack:
         server = stack.enter_context(HTTPServer(("127.0.0.1", 9464), Fixture))
         Thread(target=server.serve_forever, daemon=True).start()
