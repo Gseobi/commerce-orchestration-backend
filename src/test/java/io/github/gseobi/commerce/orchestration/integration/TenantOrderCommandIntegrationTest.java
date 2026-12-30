@@ -47,7 +47,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Tag("integration")
 @ActiveProfiles("integration-test")
-@SpringBootTest
+@SpringBootTest(properties = "app.order-quota.merchants[90001]=1")
 class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport {
 
     @Autowired private TenantOrderCommands commands;
@@ -61,6 +61,47 @@ class TenantOrderCommandIntegrationTest extends TestcontainersIntegrationSupport
     @Autowired private OrderRepository legacyOrders;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PlatformTransactionManager transactionManager;
+
+    @Test
+    void dailyQuotaSerializesCompetingRequestsAndAllowsReplay() throws Exception {
+        long owner = 90001L;
+        jdbc.update("""
+                insert into merchants(id,code,name,status,timezone,default_recovery_policy,created_at,updated_at)
+                values (?, 'QUOTA', 'Quota', 'ACTIVE', 'UTC', 'MANUAL_REVIEW', now(), now())
+                """, owner);
+        var input = command(store(owner));
+        var gate = new java.util.concurrent.CyclicBarrier(2);
+        var winners = new java.util.ArrayList<UUID>();
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var tasks = new java.util.ArrayList<java.util.concurrent.Future<UUID>>();
+            for (int i = 0; i < 2; i++) {
+                tasks.add(executor.submit(() -> {
+                    UUID key = UUID.randomUUID();
+                    gate.await(10, TimeUnit.SECONDS);
+                    try {
+                        commands.createIdempotently(owner, key, input);
+                        return key;
+                    } catch (BusinessException ex) {
+                        assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.ORDER_DAILY_LIMIT);
+                        return null;
+                    }
+                }));
+            }
+            for (var task : tasks) {
+                UUID winner = task.get(20, TimeUnit.SECONDS);
+                if (winner != null) {
+                    winners.add(winner);
+                }
+            }
+        }
+        assertThat(winners).hasSize(1);
+        commands.createIdempotently(owner, winners.getFirst(), input);
+        assertError(() -> commands.create(owner, input), ErrorCode.ORDER_DAILY_LIMIT);
+        assertThat(jdbc.queryForObject("select count(*) from orders where merchant_id = ?", Long.class, owner))
+                .isEqualTo(1L);
+        long other = merchant("OTHER");
+        commands.create(other, command(store(other)));
+    }
 
     @Test
     void concurrentPolicyEditorsCannotOverwriteTheWinningVersion(

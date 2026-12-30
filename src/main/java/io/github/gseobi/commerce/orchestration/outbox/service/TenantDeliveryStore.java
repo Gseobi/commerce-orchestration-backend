@@ -43,14 +43,24 @@ abstract class TenantDeliveryStore {
                     lease_until = current_timestamp + (? * interval '1 millisecond'),
                     last_attempt_at = current_timestamp, updated_at = current_timestamp
                 from candidate where event.id = candidate.id
-                returning event.id, event.order_id, event.payload, event.retry_count, event.version
-                """, (rs, row) -> new Delivery(rs.getLong("id"), rs.getLong("order_id"),
+                returning event.id, event.merchant_id, event.order_id, event.payload, event.retry_count, event.version
+                """, (rs, row) -> new Delivery(rs.getLong("id"), rs.getLong("merchant_id"), rs.getLong("order_id"),
                 rs.getString("payload"), rs.getInt("retry_count"), rs.getLong("version")),
                 topic, eventType, leaseMillis).stream().findFirst();
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean finish(Delivery delivery, OutboxPublishResult result, boolean exhausted, long delayMillis) {
+        return updateLease(delivery, result, exhausted, delayMillis);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean quarantine(Delivery delivery) {
+        // No broker call occurred. Never apply the settlement retry policy to invalid routing data.
+        return updateLease(delivery, OutboxPublishResult.failure("INVALID_EVENT_SCOPE", null), true, 0);
+    }
+
+    private boolean updateLease(Delivery delivery, OutboxPublishResult result, boolean exhausted, long delayMillis) {
         boolean success = result.isSuccess();
         String status = success ? "PUBLISHED" : exhausted ? "DEAD_LETTER" : "RETRY_WAIT";
         return jdbc.update("""
@@ -61,12 +71,12 @@ abstract class TenantDeliveryStore {
                     next_attempt_at = case when ? then current_timestamp + (? * interval '1 millisecond') else null end,
                     updated_at = current_timestamp
                 where id = ? and ownership_mode = 'TENANT' and topic = ? and event_type = ? and status = 'PROCESSING'
-                  and version = ? and lease_until > current_timestamp
+                  and merchant_id = ? and order_id = ? and version = ? and lease_until > current_timestamp
                 """, status, success ? 0 : 1, result.failureCode(), success, !success && exhausted,
                 !success && !exhausted, delayMillis, delivery.id(), topic, eventType,
-                delivery.version()) == 1;
+                delivery.merchantId(), delivery.orderId(), delivery.version()) == 1;
     }
 
-    record Delivery(long id, long orderId, String payload, int retryCount, long version) {
+    record Delivery(long id, long merchantId, long orderId, String payload, int retryCount, long version) {
     }
 }

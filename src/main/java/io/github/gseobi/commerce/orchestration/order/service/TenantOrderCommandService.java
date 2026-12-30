@@ -38,17 +38,22 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
     private final TenantStockReservations inventory;
     private final TenantOrderWriteRepository orders;
     private final TenantOrderQuery query;
+    private final OrderAdmission admission;
+    private final OrderCommandMetrics metrics;
 
     @Override
     public TenantOrderView create(Long merchantId, CreateTenantOrderCommand command) {
+        metrics.begin();
         validateCreation(merchantId, command);
         var store = stores.lockActiveStore(merchantId, command.storeId());
         long orderId = orders.insert(merchantId, command, store.timezone(), store.recoveryPolicy());
+        admission.check(merchantId, orderId, store.timezone());
         return query.getOrder(merchantId, orderId);
     }
 
     @Override
     public TenantOrderView createIdempotently(Long merchantId, UUID requestId, CreateTenantOrderCommand command) {
+        metrics.begin();
         validateCreation(merchantId, command);
         requireRequestId(requestId);
 
@@ -60,6 +65,7 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
         var store = stores.lockActiveStore(merchantId, command.storeId());
         var inserted = orders.insertIfAbsent(merchantId, requestId, command, store.timezone(), store.recoveryPolicy());
         if (inserted.isPresent()) {
+            admission.check(merchantId, inserted.orElseThrow(), store.timezone());
             return query.getOrder(merchantId, inserted.orElseThrow());
         }
 
@@ -76,6 +82,7 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
 
     @Override
     public TenantLineOrderView createLineOrder(Long merchantId, UUID requestId, CreateTenantLineOrderCommand command) {
+        metrics.begin();
         if (command == null) {
             throw new IllegalArgumentException("Order command is required.");
         }
@@ -115,6 +122,7 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
         }
 
         long orderId = inserted.orElseThrow();
+        admission.check(merchantId, orderId, store.timezone());
         lines.forEach(line -> orders.insertLine(merchantId, orderId, line));
         inventory.reserve(merchantId, command.storeId(), orderId,
                 lines.stream().map(line -> new Demand(line.skuId(), line.quantity())).toList());

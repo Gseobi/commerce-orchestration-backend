@@ -8,7 +8,7 @@
 | 영역 | 현재 구현 | 아직 없는 범위 |
 |---|---|---|
 | 주문 이후 흐름 | 기존 주문 선점, 승인·취소 호출의 트랜잭션 분리, 결과 확인과 보상 감사, V45 장기 미확정 결제 수동 검토 이력 | 실제 PG 환불·callback·confirmation |
-| Merchant foundation | merchant/store, timezone, 수동 검토 기본값과 V36 주문별 정책 버전·판단 감사 | 영업 시간·휴일·사업자별 자동 복구 정책 |
+| Merchant foundation | merchant/store, timezone, 수동 검토 기본값과 V36 주문별 정책 버전·판단 감사, 영업시간·휴일과 일일 주문 한도 | 사업자별 자동 복구 정책 |
 | Membership | V8, VIEWER READ / OPERATOR READ·WRITE, revoke/정지 차단, V18 내부 OPERATOR 초기 등록·회수·감사 및 OIDC 초대 수락 | 가입·공개 초대 발급 및 취소 API |
 | OIDC security | RS256, 고정 JWKS, issuer/audience/claim/typ 검증, canonical actorId | 실제 IdP 연결, 로그인 UI/client, 즉시 token revoke |
 | Tenant boundary | 스토어·주문 상세·정산 DLQ 조회, V9 owner/LEGACY guard, 내부 주문 조회·생성·결제 전 취소 및 V10 스토어 snapshot | 운영 수신처 전송 검증, 정산 지급 및 SaaS HTTP 전파 |

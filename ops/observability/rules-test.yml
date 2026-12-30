@@ -126,3 +126,25 @@ tests:
       - alertname: CommercePoolSaturated
         eval_time: 2m
         exp_alerts: []
+  - name: order command ratios separate failures and slow commits
+    interval: 30s
+    input_series:
+      - series: 'commerce_order_commands_total{job="commerce",instance="app",outcome="fast"}'
+        values: '0+1x12'
+      - series: 'commerce_order_commands_total{job="commerce",instance="app",outcome="slow"}'
+        values: '0+1x12'
+      - series: 'commerce_order_commands_total{job="commerce",instance="app",outcome="failed"}'
+        values: '0+2x12'
+      - series: 'commerce_order_commands_total{job="commerce",instance="idle",outcome="fast"}'
+        values: '0+0x12'
+    promql_expr_test:
+      - expr: commerce:order_commit_ratio:rate5m
+        eval_time: 6m
+        exp_samples:
+          - labels: 'commerce:order_commit_ratio:rate5m{instance="app"}'
+            value: 0.5
+      - expr: commerce:order_within_second_ratio:rate5m
+        eval_time: 6m
+        exp_samples:
+          - labels: 'commerce:order_within_second_ratio:rate5m{instance="app"}'
+            value: 0.5

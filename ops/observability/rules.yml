@@ -45,3 +45,12 @@ groups:
           severity: warning
         annotations:
           summary: 'Kafka 발행 실패가 이어집니다. 브로커 연결과 미발행 이벤트를 확인하세요.'
+      # A zero denominator yields no series, never an artificial success.
+      - record: commerce:order_commit_ratio:rate5m
+        expr: |
+          sum by (instance) (rate(commerce_order_commands_total{job="commerce",outcome=~"fast|slow"}[5m]))
+          / (sum by (instance) (rate(commerce_order_commands_total{job="commerce"}[5m])) > 0)
+      - record: commerce:order_within_second_ratio:rate5m
+        expr: |
+          sum by (instance) (rate(commerce_order_commands_total{job="commerce",outcome="fast"}[5m]))
+          / (sum by (instance) (rate(commerce_order_commands_total{job="commerce",outcome=~"fast|slow"}[5m])) > 0)

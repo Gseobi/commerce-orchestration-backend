@@ -8,6 +8,8 @@ public enum ErrorCode {
     STORE_NOT_FOUND(HttpStatus.NOT_FOUND, "STORE_NOT_FOUND", "스토어를 찾을 수 없습니다."),
     DUPLICATE_MERCHANT_CODE(HttpStatus.CONFLICT, "DUPLICATE_MERCHANT_CODE", "이미 사용 중인 사업자 코드입니다."),
     DUPLICATE_STORE_CODE(HttpStatus.CONFLICT, "DUPLICATE_STORE_CODE", "이미 사용 중인 스토어 코드입니다."),
+    ORDER_ACCEPTANCE_CLOSED(HttpStatus.CONFLICT, "ORDER_ACCEPTANCE_CLOSED", "현재 주문 접수 시간이 아닙니다."),
+    ORDER_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "ORDER_DAILY_LIMIT", "일일 주문 한도를 초과했습니다."),
     ORDER_CREATION_REQUEST_CONFLICT(HttpStatus.CONFLICT, "ORDER_CREATION_REQUEST_CONFLICT",
             "다른 주문 정보로 사용된 생성 요청 ID입니다."),
     STOCK_CHANGE_CONFLICT(HttpStatus.CONFLICT, "STOCK_CHANGE_CONFLICT", "현재 수량과 전표를 다시 확인하세요."),

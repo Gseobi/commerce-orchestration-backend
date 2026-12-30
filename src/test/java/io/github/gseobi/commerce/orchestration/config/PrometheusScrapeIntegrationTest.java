@@ -85,7 +85,7 @@ class PrometheusScrapeIntegrationTest {
             }
             assertThat(names).contains("up", "commerce_jvm_heap_used_bytes", "commerce_jvm_heap_max_bytes",
                     "commerce_jvm_gc_seconds_total", "commerce_scheduler_busy_seconds_total",
-                    "commerce_db_active", "commerce_db_max", "commerce_db_pending", "commerce_kafka_publish_total");
+                    "commerce_order_commands_total", "commerce_db_active", "commerce_db_max", "commerce_db_pending", "commerce_kafka_publish_total");
         });
     }
 }

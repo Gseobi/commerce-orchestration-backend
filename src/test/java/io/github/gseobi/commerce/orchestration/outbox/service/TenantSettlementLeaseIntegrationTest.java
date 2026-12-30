@@ -8,6 +8,7 @@ import io.github.gseobi.commerce.orchestration.admin.api.TenantSettlementRecover
 import io.github.gseobi.commerce.orchestration.common.error.BusinessException;
 import io.github.gseobi.commerce.orchestration.common.error.ErrorCode;
 
+import io.github.gseobi.commerce.orchestration.config.OutboxProperties;
 import io.github.gseobi.commerce.orchestration.integration.TestcontainersIntegrationSupport;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantApplication;
 import io.github.gseobi.commerce.orchestration.merchant.api.MerchantRegistrationCommand;
@@ -55,6 +56,30 @@ class TenantSettlementLeaseIntegrationTest extends TestcontainersIntegrationSupp
     @Autowired private TenantOrderCommands orders;
     @Autowired private TransactionTemplate transactions;
     @Autowired private JdbcTemplate jdbc;
+
+    @Test
+    void invalidScopeCannotReachPublisherEvenAfterRequeue(@Autowired OutboxProperties properties) {
+        var event = prepareRequest();
+        var relay = new TenantSettlementRelay(store, message -> {
+            throw new AssertionError("Invalid tenant scope reached publisher");
+        }, properties);
+        long merchant = event.merchantId();
+        long order = event.orderId();
+        String format = "{\"merchantId\":%d,\"orderId\":%d}";
+        for (String payload : List.of(format.formatted(merchant + 1, order), format.formatted(merchant, order + 1),
+                "{\"merchantId\":0," + format.formatted(merchant, order).substring(1), "{}", "{")) {
+            jdbc.update("update outbox_events set payload = ? where order_id = ?", payload, order);
+            assertThat(relay.publishNext()).isTrue();
+            var dead = store.findAfter(merchant, 0).getFirst();
+            assertThat(dead.failureCode()).isEqualTo("INVALID_EVENT_SCOPE");
+            assertThat(store.requeue(merchant, dead.outboxId(), dead.version())).isTrue();
+        }
+        jdbc.update("update outbox_events set payload = ? where order_id = ?", format.formatted(merchant, order), order);
+        var valid = new TenantSettlementRelay(store, message -> OutboxPublishResult.success(), properties);
+        assertThat(valid.publishNext()).isTrue();
+        assertThat(jdbc.queryForObject("select status from outbox_events where order_id = ?", String.class, order))
+                .isEqualTo("PUBLISHED");
+    }
 
     @Test
     void stockRetriesAreIsolatedFromSettlementAndFenceExpiredWorkers(
