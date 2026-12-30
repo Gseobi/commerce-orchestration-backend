@@ -1,0 +1,7 @@
+.order-hours form { display: block }
+.order-hours fieldset { margin-bottom: 0 }
+.order-hours .modes, .order-hours .times { margin-block: 16px }
+.order-hours .modes button[aria-pressed=false] { background: white; color: #214e88 }
+.order-hours .times { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px }
+.order-hours input { min-width: 0; max-width: 100% }
+.order-hours button[type=submit] { margin-top: 12px }
