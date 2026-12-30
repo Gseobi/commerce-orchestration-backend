@@ -53,7 +53,8 @@ import org.springframework.test.web.servlet.MockMvc;
 
 @Tag("integration")
 @ActiveProfiles("integration-test")
-@SpringBootTest(properties = {"app.security.mode=oidc", "app.security.jwt.secret="})
+@SpringBootTest(properties = {"app.security.mode=oidc", "app.security.jwt.secret=",
+        "app.usage.krw-per-order=2", "app.usage.krw-per-event=3"})
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
     private static final TestJwksServer FIXTURE = fixture();
@@ -254,6 +255,46 @@ class OidcApplicationIntegrationTest extends TestcontainersIntegrationSupport {
                 .andExpect(jsonPath("$.data[0].failure").value("PAYMENT_UNCERTAIN"));
         mvc.perform(get(url).header("Authorization", viewer).param("limit", "101")).andExpect(status().isBadRequest());
         mvc.perform(get(url).header("Authorization", viewer).param("before", "0")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void isolatesDailyUsageAndPublishesHoursWithVersionChecks(
+            @Autowired io.github.gseobi.commerce.orchestration.merchant.api.OrderHours hours) throws Exception {
+        var shop = store("FIRST");
+        var other = store("SECOND");
+        deadLetter(shop);
+        deadLetter(other);
+        member(shop, "actor-1", MembershipRole.OPERATOR);
+        member(shop, "actor-2", MembershipRole.VIEWER);
+        String operator = "Bearer " + FIXTURE.token();
+        String viewer = "Bearer " + FIXTURE.token(FIXTURE.claims().subject("actor-2").build(), FIXTURE.key, "at+jwt");
+        String base = "/api/merchants/" + shop.merchantId();
+        String url = base + "/order-hours";
+        String body = """
+                {"version":0,"enabled":true,"days":["MONDAY"],"opens":"09:00","closes":"18:00","holidays":[]}
+                """;
+        mvc.perform(get(base + "/usage").header("Authorization", viewer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.orders").value(1)).andExpect(jsonPath("$.data.events").value(1))
+                .andExpect(jsonPath("$.data.payloadBytes").value(2)).andExpect(jsonPath("$.data.estimatedKrw").value("5"));
+        for (String suffix : java.util.List.of("/usage", "/order-hours")) {
+            mvc.perform(get("/api/merchants/" + other.merchantId() + suffix).header("Authorization", operator))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(get(url).header("Authorization", viewer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(0));
+        mvc.perform(put(url).header("Authorization", viewer).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mvc.perform(put(url).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON)
+                .content(body.replace("MONDAY", "INVALID"))).andExpect(status().isBadRequest());
+        mvc.perform(put(url).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(1));
+        mvc.perform(put(url).header("Authorization", operator).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict());
+        mvc.perform(get(url).header("Authorization", viewer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.days[0]").value("MONDAY"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> hours.requireOpen(shop.merchantId(),
+                "UTC", java.time.Instant.parse("2026-12-29T10:00:00Z")))
+                .isInstanceOf(io.github.gseobi.commerce.orchestration.common.error.BusinessException.class);
     }
 
     @Test

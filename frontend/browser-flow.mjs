@@ -64,6 +64,14 @@ export async function exercise() {
     win.fetch = async (url, { method, body }) => {
       const path = url.slice(prefix.length)
       if (revoked) return new Response(null, { status: 403 })
+      if (url === prefix + '/order-hours') {
+        if (method === 'GET') return reply({
+          version: 4, enabled: true, days: ['MONDAY'], opens: '09:00', closes: '18:00', holidays: [],
+        })
+        const input = JSON.parse(body)
+        check(method === 'PUT' && input.version === 4 && input.days.includes('TUESDAY'), 'hours update')
+        return reply({ ...input, version: 5 })
+      }
       if (url.startsWith(prefix) && method === 'GET') {
         if (path === '/stores/2' || path === '/stores/3') {
           return reply({ merchantId: 1, id: Number(path.at(-1)), name: 'Store-' + path.at(-1) })
@@ -111,6 +119,13 @@ export async function exercise() {
       await wait('Store-' + store)
     }
     await connect('2')
+    click('영업 정책 조회')
+    await wait('접수 설정 · 버전 4')
+    click('화')
+    await sleep(20)
+    layout('hours')
+    click('영업 정책 저장')
+    await wait('접수 설정 · 버전 5')
     click('신규 상품 등록')
     click('SKU 옵션 설정 (선택)')
     fill('옵션명 1', '색상')
@@ -151,6 +166,7 @@ export async function exercise() {
     click('매장 변경')
     await wait('매장 연결')
     await connect('3')
+    check(!doc.body.innerText.includes('접수 설정 · 버전 5'), 'stale hours')
     check(!doc.body.innerText.includes('주문 #44') && !doc.body.innerText.includes(name), 'stale store')
     fill('SKU ID', '7')
     await sleep(20)

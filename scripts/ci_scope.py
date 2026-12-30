@@ -37,6 +37,7 @@ INTEGRATION_OWNERS = {
     "TenantStockShortageIntegrationTest": {"inventory", "order", "catalog", "merchant", "outbox"},
     "TenantStockBalanceIntegrationTest": {"inventory", "catalog", "merchant"},
     "TenantStockReservationIntegrationTest": {"inventory", "order", "catalog", "merchant"},
+    "SyntheticPaymentCallbackIntegrationTest": {"payment"},
     "TenantOrderCommandIntegrationTest": {"order", "merchant"},
     "TenantOrderQueryIntegrationTest": {"order", "merchant"},
     "OidcApplicationIntegrationTest": {"catalog", "security", "admin", "order", "notification", "outbox", "merchant"},

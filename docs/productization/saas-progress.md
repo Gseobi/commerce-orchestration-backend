@@ -1,8 +1,8 @@
 # SaaS 진척도와 검증 현황
 
-2026-12-30 · #161 병합본과 Phase J~N 반영 · V46
+2026-12-30 · #162 병합본과 Phase O~S 반영 · V50
 
-**구현 17.5 / 32점 (54.7%)** · 목표 전체 충족 7개, 부분 충족 21개, 점수 미부여 4개입니다.
+**구현 18 / 32점 (56.3%)** · 목표 전체 충족 7개, 부분 충족 22개, 점수 미부여 3개입니다.
 [로드맵](README.md)의 번호 순서대로 전체 충족 1점, 구현과 테스트가 있는 일부 기능 0.5점, 그 외 0점입니다.
 #115의 14.5점에서 배송지 키 폐기와 재시도 검증(#148, P6.3)에 0.5점을 더했습니다.
 재출고와 복원 강화는 기존 부분 점수에 포함됩니다. 실제 PG 연결 코드는 전용 검증 전까지 0점입니다.
@@ -14,13 +14,13 @@
 | P2 알림 | 1.5 / 4 | 37.5% | 수신처·시간대 정책과 발송 결과 처리 |
 | P3 결제 | 3 / 6 | 50% | 서명 콜백·환불·자동 대사 |
 | P4 복구 | 2 / 4 | 50% | 정책별 실행 범위와 환불 통제 |
-| P5 배송 | 1 / 4 | 25% | 운송사 접수·송장·추적·알림 |
+| P5 배송 | 1.5 / 4 | 37.5% | 운송사 접수·송장·추적·알림 |
 | P6 출시 운영 | 2.5 / 5 | 50% | 경보·복구 목표·사용량 통제 |
 
 ## 검증과 출시 판단
 
 - [#160 전체 CI](https://github.com/Gseobi/commerce-orchestration-backend/actions/runs/52452594681)에서 Python 25건, 기본 231건, 통합 265건이 통과했습니다. 521건은 당시 회귀 시험 수입니다.
-- 아래 표에서 한 가지 이상 자동 검증 근거가 있는 목표는 **28 / 32개 (87.5%)**입니다. 부분 기능도 한 번만 세며 코드 커버리지나 전체 요구사항 통과율로 사용하지 않습니다.
+- 아래 표에서 한 가지 이상 자동 검증 근거가 있는 목표는 **29 / 32개 (90.6%)**입니다. 부분 기능도 한 번만 세며 코드 커버리지나 전체 요구사항 통과율로 사용하지 않습니다.
 - 내부 기능 종료 조건은 **P1 한 단계**에서 충족했습니다. 동시 주문 경쟁, 예약 재시도와 해제, 가맹점별 부족 이력 READ 및 임계치 WRITE를 확인했습니다. P0가 남아 있어 제품 출시 승인은 보류합니다. [운영 준비도](../verification/runtime-review-151.md)에서 보안·DB·Kafka·JVM 실측 과제를 확인합니다.
 - [프론트엔드 검토](../verification/frontend-review-151.md)의 18건과 빌드는 별도 검증입니다. 가맹점 현황 화면은 배송 P5나 P6 운영 모니터링 점수에 가산하지 않습니다.
 
@@ -46,7 +46,7 @@
 | P3.1 제공자 선택 | 1 | [TenantPaymentProviderBindingServiceTest](../../src/test/java/io/github/gseobi/commerce/orchestration/payment/service/TenantPaymentProviderBindingServiceTest.java) · 환경·기능별 등록과 선택 |
 | P3.2 계정 연결 | 0.5 | [ProviderCredentialReferenceIntegrationTest](../../src/test/java/io/github/gseobi/commerce/orchestration/integration/ProviderCredentialReferenceIntegrationTest.java) · 활성 참조와 운영 자격 증명 분리 |
 | P3.3 결제 계약 | 0.5 | [TenantPaymentApprovalIntegrationTest](../../src/test/java/io/github/gseobi/commerce/orchestration/orchestration/service/TenantPaymentApprovalIntegrationTest.java) · 승인 반영. 전체·부분 환불 미완 |
-| P3.4 서명 콜백 | 0.5 | [합성 서명·중복·금액 대조](../../src/test/java/io/github/gseobi/commerce/orchestration/payment/provider/SyntheticPaymentCallbackVerifierTest.java). 운영 수신·영속 중복 방지 제외 |
+| P3.4 서명 콜백 | 0.5 | [합성 서명·중복·금액 대조](../../src/test/java/io/github/gseobi/commerce/orchestration/payment/provider/SyntheticPaymentCallbackVerifierTest.java). DB 중복 방지 포함, 운영 수신 제외 |
 | P3.5 확인·대사 | 0.5 | [OrderOutboxHappyPathIntegrationTest](../../src/test/java/io/github/gseobi/commerce/orchestration/integration/OrderOutboxHappyPathIntegrationTest.java) · 강제 종료와 V45 수동 검토. 기존 주문 전용이며 자동 대사 미구현 |
 | P3.6 실제 PG | 0 | ContractPaymentVerifier 연결 코드만 확인. 계약·MID 기반 호출 제외 |
 | P4.1 영업 정책 | 0.5 | [요일·휴일·야간 접수](../../src/test/java/io/github/gseobi/commerce/orchestration/merchant/service/MerchantOrderHoursTest.java). 주문 외 정책 미적용 |
@@ -56,7 +56,7 @@
 | P5.1 출고 정보 | 0.5 | [TenantPaymentApprovalIntegrationTest](../../src/test/java/io/github/gseobi/commerce/orchestration/orchestration/service/TenantPaymentApprovalIntegrationTest.java) · 취소·재출고·주소 이력. 송장 번호 미연결 |
 | P5.2 운송사 계약 | 0.5 | [CarrierRecoveryTest](../../src/test/java/io/github/gseobi/commerce/orchestration/shipping/service/CarrierRecoveryTest.java) · 접수 결과 불명 시 조회. 실제 발송 작업 미연결 |
 | P5.3 운송사 추적 | 0 | 실제 어댑터와 콜백 또는 주기 조회 필요 |
-| P5.4 배송 알림 | 0 | 배송 상태 전이와 고객·사업자 알림 필요 |
+| P5.4 배송 알림 | 0.5 | [배송 전이·알림 요청 저장](../../src/test/java/io/github/gseobi/commerce/orchestration/orchestration/service/TenantPaymentApprovalIntegrationTest.java). 실제 발송 제외 |
 | P6.1 운영 관측 | 0.5 | [지표 노출과 경보 설정](../../ops/observability/README.md), 지표 이름 대조 테스트. [#159 CI](https://github.com/Gseobi/commerce-orchestration-backend/actions/runs/52450825432)에서 합성 지표 수집·경보 규칙·패널 조회 통과. 운영 전달 미검증 |
 | P6.2 복원 | 0.5 | [StockRestoreIntegrationTest](../../src/test/java/io/github/gseobi/commerce/orchestration/integration/StockRestoreIntegrationTest.java) · V45→V46 전환과 30개 테이블 대조. 서비스 재개·재해 복구 미검증 |
 | P6.3 남용 방지·보존 | 0.5 | [ShippingBoundaryTest](../../src/test/java/io/github/gseobi/commerce/orchestration/shipping/service/ShippingBoundaryTest.java) · 만료 키 폐기·재시도 및 복원 암호문 접근 거부. 요청량 제한과 운영 키 폐기 미검증 |
@@ -84,9 +84,12 @@ H는 누락을 포함한 수집 예산과 현재 복구 상태를 독립 판정�
 
 [#161 CI](https://github.com/Gseobi/commerce-orchestration-backend/actions/runs/52691915897) 기준 16점에서 [주문 접수·이벤트 운영](../operations/tenant-controls.md)의 P3.4·P4.1·P6.5에 각각 0.5점을 더했습니다. 전체 충족은 7개로 동일합니다. 정산·재고 부족 발행 격리와 주문 지표는 기존 부분 점수에 포함합니다.
 
-1. 다중 인스턴스 콜백 중복 방지와 비동기 소비 경로 소유권을 검증합니다.
-2. 실제 거래량에 맞춰 주문 성공률·지연 목표와 자원 비용 한도를 보정합니다.
-3. 점수 미부여 목표는 P2.2 외부 채널, P3.6 실제 PG, P5.3 추적, P5.4 배송 알림입니다. 계약 기반 호출은 보류합니다.
+### Phase O~S
+
+[#162 CI](https://github.com/Gseobi/commerce-orchestration-backend/actions/runs/52706671508) 이후 P5.4에 0.5점을 추가했습니다. 합성 콜백 영속화, 소비자 입력 검증, 비용 추정과 영업시간 편집은 기존 부분 점수에 포함합니다. [운영 절차](../operations/tenant-controls.md)를 참고하세요.
+
+1. V47~50 데이터 복원과 알림 요청의 재처리·폐기 정책을 검증합니다. 기존 복원 시험은 V46까지입니다.
+2. P2.2 외부 채널, P3.6 실제 PG, P5.3 운송사 추적은 점수 미부여 상태입니다. 계약 의존 호출은 보류합니다.
 
 ## #55 이후 증감 근거
 

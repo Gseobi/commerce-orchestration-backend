@@ -42,6 +42,59 @@ tags:
   - name: Merchant Membership
     description: OIDC-only invitation acceptance by its verified recipient.
 paths:
+  /api/merchants/{merchantId}/usage:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    get:
+      operationId: merchantUsageToday
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: READ membership. Database calendar day, gross orders and outbox estimates.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      date: {type: string, format: date}
+                      orders: {type: integer, format: int64}
+                      events: {type: integer, format: int64}
+                      payloadBytes: {type: integer, format: int64}
+                      estimatedKrw: {type: string, nullable: true}
+        '403': {description: Access denied}
+  /api/merchants/{merchantId}/order-hours:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    get:
+      operationId: readOrderHours
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: READ membership. Effective schedule in store local time.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderHoursResponse'}
+        '403': {description: Access denied}
+    put:
+      operationId: publishOrderHours
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OrderHoursInput'}
+      responses:
+        '200':
+          description: WRITE membership. New schedule version.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderHoursResponse'}
+        '400': {description: Invalid schedule}
+        '403': {description: Access denied}
+        '409': {description: Reload the current version}
   /api/merchants/{merchantId}/orders/{orderId}/recovery-decisions:
     get:
       operationId: listOrderRecoveryDecisions
@@ -1488,6 +1541,29 @@ components:
                 message: 서버 내부 오류가 발생했습니다.
                 data: null
   schemas:
+    OrderHoursResponse:
+      type: object
+      properties:
+        success: {type: boolean}
+        data: {$ref: '#/components/schemas/OrderHoursInput'}
+    OrderHoursInput:
+      type: object
+      additionalProperties: false
+      required: [version, enabled, days, opens, closes, holidays]
+      properties:
+        version: {type: integer, format: int64, minimum: 0}
+        enabled: {type: boolean}
+        days:
+          type: array
+          uniqueItems: true
+          items: {type: string, enum: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY]}
+        opens: {type: string, example: '09:00'}
+        closes: {type: string, example: '18:00'}
+        holidays:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          items: {type: string, format: date}
     ApiResponseMerchantDeadLetters:
       allOf:
         - $ref: '#/components/schemas/ApiResponseBase'

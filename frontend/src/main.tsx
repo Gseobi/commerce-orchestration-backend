@@ -8,6 +8,7 @@ import { Management } from './ProductManager'
 import './style.css'
 import { MerchantDashboard } from './MerchantDashboard'
 import { OrderBrowser } from './OrderBrowser'
+import { OrderHours } from './OrderHours'
 
 const samples = [
   { sku: '101', name: '코튼 티셔츠', onHand: 120, reserved: 28, available: 92, threshold: 20, shortage: false },
@@ -152,6 +153,7 @@ function Lookup() {
         : <p>인증 게이트웨이 연결이 필요합니다. 샘플은 데모 데이터 탭에서 확인하세요.</p>}
     </>}
     {storeName && <MerchantDashboard key={revision} merchant={scope.merchant} busy={busy} run={manage} request={request} />}
+    {storeName && <OrderHours key={scope.merchant + "-" + scope.store} merchant={scope.merchant} busy={busy} run={manage} request={request} />}
     {storeName && <OrderBrowser invalidateStock={() => setBalance(undefined)} merchant={scope.merchant} busy={busy} run={manage} request={request} />}
     {storeName && <section id="merchant-stock">
       <form onSubmit={event => { event.preventDefault(); void search() }}>
@@ -217,6 +219,7 @@ function App() {
       </div>
       {demo ? <>
         <MerchantDashboard demo />
+        <OrderHours demo />
         <p>샘플 매장의 가상 데이터입니다.</p>
         <div id="sample-stock" className="catalog">
           <label>상품명 또는 SKU
