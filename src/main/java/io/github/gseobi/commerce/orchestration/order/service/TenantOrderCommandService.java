@@ -38,12 +38,14 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
     private final TenantStockReservations inventory;
     private final TenantOrderWriteRepository orders;
     private final TenantOrderQuery query;
+    private final OrderAdmission admission;
 
     @Override
     public TenantOrderView create(Long merchantId, CreateTenantOrderCommand command) {
         validateCreation(merchantId, command);
         var store = stores.lockActiveStore(merchantId, command.storeId());
         long orderId = orders.insert(merchantId, command, store.timezone(), store.recoveryPolicy());
+        admission.check(merchantId, orderId, store.timezone());
         return query.getOrder(merchantId, orderId);
     }
 
@@ -60,6 +62,7 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
         var store = stores.lockActiveStore(merchantId, command.storeId());
         var inserted = orders.insertIfAbsent(merchantId, requestId, command, store.timezone(), store.recoveryPolicy());
         if (inserted.isPresent()) {
+            admission.check(merchantId, inserted.orElseThrow(), store.timezone());
             return query.getOrder(merchantId, inserted.orElseThrow());
         }
 
@@ -115,6 +118,7 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
         }
 
         long orderId = inserted.orElseThrow();
+        admission.check(merchantId, orderId, store.timezone());
         lines.forEach(line -> orders.insertLine(merchantId, orderId, line));
         inventory.reserve(merchantId, command.storeId(), orderId,
                 lines.stream().map(line -> new Demand(line.skuId(), line.quantity())).toList());

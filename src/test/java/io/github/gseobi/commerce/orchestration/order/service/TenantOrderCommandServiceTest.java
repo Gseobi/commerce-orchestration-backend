@@ -31,6 +31,7 @@ class TenantOrderCommandServiceTest {
     @Mock private TenantStockReservations inventory;
     @Mock private TenantOrderWriteRepository orders;
     @Mock private TenantOrderQuery query;
+    @Mock private OrderAdmission admission;
     @InjectMocks private TenantOrderCommandService service;
 
     @ParameterizedTest
