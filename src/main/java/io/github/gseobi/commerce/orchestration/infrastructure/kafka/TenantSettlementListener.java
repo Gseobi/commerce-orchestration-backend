@@ -20,13 +20,7 @@ class TenantSettlementListener {
     @KafkaListener(topics = TenantSettlementEvent.TOPIC, groupId = "commerce-tenant-settlement",
             properties = {"auto.offset.reset=earliest", "enable.auto.commit=false"})
     public void receive(String payload) throws JsonProcessingException {
-        TenantSettlementEvent event = mapper.readerFor(TenantSettlementEvent.class)
-                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                .without(com.fasterxml.jackson.databind.DeserializationFeature.ACCEPT_FLOAT_AS_INT)
-                .readValue(payload);
-        if (event == null) {
-            throw new IllegalArgumentException("Missing settlement event");
-        }
+        var event = TenantEventReader.read(mapper, payload, TenantSettlementEvent.class);
         settlements.request(event.merchantId(), event.orderId());
     }
 }
