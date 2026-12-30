@@ -1,6 +1,6 @@
 # Project Status / 현재 구현 기준선
 
-- [#151 · V46 평가](productization/saas-progress.md)에서 32개 목표의 구현 점수와 자동 검증 근거를 확인합니다.
+- [V46 목표별 평가](productization/saas-progress.md)에서 32개 목표의 구현 점수와 자동 검증 근거를 확인합니다.
 - 가맹점 [웹 데모](verification/frontend-review-151.md)와 [운영 준비도](verification/runtime-review-151.md)는 별도로 평가합니다.
 
 ## Implemented / 구현된 범위
@@ -14,7 +14,7 @@
 | Tenant boundary | 스토어·주문 상세·정산 DLQ 조회, V9 owner/LEGACY guard, 내부 주문 조회·생성·결제 전 취소 및 V10 스토어 snapshot | 운영 수신처 전송 검증, 정산 지급 및 SaaS HTTP 전파 |
 | 가맹점 정산 요청 | 승인·감사·outbox 원자 저장, Kafka 발행, `REQUESTED` 멱등 기록, relay lease 회수, DLQ 조회·재등록 HTTP, 운영자 권한 확인 및 성공 감사, V13 알림 intent | 지급·대사 |
 | 가맹점 알림·credential | V14 전용 worker, V15 수신처 참조, V16 provider credential 참조, V17 발송 대상 고정·활성 재확인 | 정산 발송 채널·수신처 주소 해석, 비밀 저장소 연동 |
-| 운영 | 스케줄러 점유 시간, 기존 Outbox 만료 격리, V39 소비 실패 검토 이력, V46 격리 복원 | 운영 경보·대시보드, 실제 부하와 서비스 재개 시간 검증 |
+| 운영 | 스케줄러 점유 시간, 기존 Outbox 만료 격리, V39 소비 실패 검토 이력, V46 격리 복원, Prometheus 수집, Grafana 패널 조회, 수집 SLO 판정 | 운영 알림 전달, 실제 거래 부하와 서비스 재개 시간 검증 |
 | 배송 | V46 출고 준비·취소·재출고 이력, 내부 주소 암호화와 키 폐기 계약, 모의 운송사 대조 | 운영 KMS·송장·실제 운송사 추적 |
 | 상품·재고 | OIDC 상품·SKU 등록, 재고 보정·전표 조회, 판매 조건 조회·버전 조건부 수정, 내부 상품/SKU·옵션 조합·주문 라인 가격 snapshot, V26 예약·확정·해제·이동 이력, OIDC 임계치·이력·발행 복구, Kafka 수신과 웹훅 | 운영 수신처 검증, 비용/SLO 검증 |
 

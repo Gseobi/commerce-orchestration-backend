@@ -2,7 +2,15 @@
 
 ## Latest Baseline / 최신 기준
 
-V27 재고 부족 감지의 최신 전체 build/test 결과는 [V27 검증 보고서](verification/tenant-stock-shortage-test-report.md)에서 확인합니다.
+[#160 회귀](https://github.com/Gseobi/commerce-orchestration-backend/actions/runs/52452594681)에서 521건이 통과했습니다. 이번 변경의 시험 수와 실측값은 해당 PR의 Actions 요약에서 확인합니다.
+
+- F는 OIDC 주체의 경계 공백과 다른 가맹점·사용자·회수된 멤버십 거부를 검사합니다.
+- G는 PostgreSQL 연결 2개에 작업자 4명이 반복 조회합니다. 직접 변경 PR은 300초, 그 밖의 전체 회귀는 기본 5초입니다. Docker 환경에서 1시간 재현하려면 `COMMERCE_SOAK_SECONDS=3600 ./gradlew integrationTest --tests '*PoolPressureIntegrationTest' --rerun-tasks`를 실행합니다. 100ms 간격 표본의 최대값은 순간 최대값을 놓칠 수 있습니다. PROBE_SOAK의 스레드는 JVM 전체 플랫폼 스레드이며 회복 p95는 부하 종료 후 측정합니다.
+- H는 [수집 장애 재현](operations/release-drill.md)으로 예산과 연속 정상 표본을 확인합니다. SLO 스크립트만 바뀌면 Python 검증만 수행합니다.
+
+## 이전 검증 기록
+
+V27 재고 부족 감지의 당시 전체 build/test 결과는 [V27 검증 보고서](verification/tenant-stock-shortage-test-report.md)에서 확인합니다.
 
 현재 구현 상태는 [Project Status](project-status.md), V26의 전체 회귀·복원 결과는
 [V26 회귀 검증 보고서](verification/v26-regression-test-report.md), 과거 Docker 대기 항목의
