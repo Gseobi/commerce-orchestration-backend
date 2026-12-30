@@ -8,7 +8,8 @@ import org.junit.jupiter.api.Test;
 class OrderCommandMetricsTest {
     @Test
     void recordsOnlyOneOutcomePerCommandAtLatencyBoundary() {
-        try (var registry = new SimpleMeterRegistry()) {
+        var registry = new SimpleMeterRegistry();
+        try {
             var metrics = new OrderCommandMetrics(registry);
             metrics.record(true, 1_000_000_000L);
             metrics.record(true, 1_000_000_001L);
@@ -17,6 +18,8 @@ class OrderCommandMetricsTest {
                 assertThat(registry.get("commerce.order.commands").tag("outcome", outcome).counter().count())
                         .isEqualTo(1.0);
             }
+        } finally {
+            registry.close();
         }
     }
 }
