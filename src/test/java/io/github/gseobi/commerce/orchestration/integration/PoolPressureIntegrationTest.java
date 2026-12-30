@@ -5,6 +5,8 @@ import static org.awaitility.Awaitility.await;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import java.lang.management.GarbageCollectorMXBean;
+import java.lang.management.ManagementFactory;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -28,8 +30,7 @@ class PoolPressureIntegrationTest {
     @Container
     private static final PostgreSQLContainer<?> DB = new PostgreSQLContainer<>("postgres:16-alpine");
 
-    @Test
-    void blockedBorrowersDrainAndPoolRemainsUsable() throws Exception {
+    private static HikariDataSource openPool() {
         var config = new HikariConfig();
         config.setJdbcUrl(DB.getJdbcUrl());
         config.setUsername(DB.getUsername());
@@ -38,7 +39,12 @@ class PoolPressureIntegrationTest {
         config.setConnectionTimeout(10_000);
         config.addDataSourceProperty("socketTimeout", "10");
 
-        try (var pool = new HikariDataSource(config);
+        return new HikariDataSource(config);
+    }
+
+    @Test
+    void blockedBorrowersDrainAndPoolRemainsUsable() throws Exception {
+        try (var pool = openPool();
                 var workers = Executors.newFixedThreadPool(WAITERS)) {
             var stats = pool.getHikariPoolMXBean();
             // Force both physical connections to open before measuring acquisition.
@@ -74,6 +80,84 @@ class PoolPressureIntegrationTest {
             System.out.printf(Locale.ROOT, "PROBE_DB %d %d %d %d %d %d%n",
                     normal, p95(blocked), recovered, peak, stats.getActiveConnections(),
                     stats.getThreadsAwaitingConnection());
+        }
+    }
+
+    @Test
+    void sustainedQueriesDrainWorkersAndReturnAllConnections() throws Exception {
+        int seconds = Integer.parseInt(System.getenv().getOrDefault("COMMERCE_SOAK_SECONDS", "5"));
+        assertThat(seconds).as("COMMERCE_SOAK_SECONDS").isBetween(1, 3600);
+        try (var pool = openPool(); var workers = Executors.newFixedThreadPool(WAITERS)) {
+            var stats = pool.getHikariPoolMXBean();
+            try (var first = pool.getConnection(); var second = pool.getConnection()) {
+                assertThat(stats.getActiveConnections()).isEqualTo(2);
+            }
+            var before = JvmSample.read();
+            long peakHeap = before.heapKiB();
+            int peakThreads = 0;
+            int peakActive = 0;
+            int peakWaiters = 0;
+            long start = System.nanoTime();
+            long duration = TimeUnit.SECONDS.toNanos(seconds);
+            var results = new ArrayList<Future<Long>>();
+            try {
+                for (int i = 0; i < WAITERS; i++) {
+                    results.add(workers.submit(() -> {
+                        long completed = 0;
+                        while (System.nanoTime() - start < duration) {
+                            borrowMicros(pool);
+                            completed++;
+                            // Bound query throughput and keep no per-query history.
+                            Thread.sleep(5);
+                        }
+                        return completed;
+                    }));
+                }
+                workers.shutdown();
+                do {
+                    peakHeap = Math.max(peakHeap, heapKiB());
+                    peakThreads = Math.max(peakThreads, ManagementFactory.getThreadMXBean().getThreadCount());
+                    peakActive = Math.max(peakActive, stats.getActiveConnections());
+                    peakWaiters = Math.max(peakWaiters, stats.getThreadsAwaitingConnection());
+                    Thread.sleep(100);
+                } while (System.nanoTime() - start < duration);
+                assertThat(workers.awaitTermination(20, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                workers.shutdownNow();
+            }
+            long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            long queries = 0;
+            for (var result : results) {
+                long completed = result.get();
+                assertThat(completed).isPositive();
+                queries += completed;
+            }
+            var after = JvmSample.read();
+            long recovery = sequentialP95(pool);
+            assertThat(stats.getActiveConnections()).isZero();
+            assertThat(stats.getThreadsAwaitingConnection()).isZero();
+            assertThat(stats.getTotalConnections()).isBetween(1, pool.getMaximumPoolSize());
+            System.out.printf(Locale.ROOT, "PROBE_SOAK %d %d %d %d %d %d %d %d %d %d %d %d %d%n",
+                    elapsed, queries, before.heapKiB(), Math.max(peakHeap, after.heapKiB()), after.heapKiB(),
+                    after.count() - before.count(), after.millis() - before.millis(), peakThreads,
+                    peakActive, peakWaiters, stats.getActiveConnections(), stats.getThreadsAwaitingConnection(),
+                    recovery);
+        }
+    }
+
+    private static long heapKiB() {
+        return ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed() / 1024;
+    }
+
+    private record JvmSample(long heapKiB, long count, long millis) {
+        static JvmSample read() {
+            long count = 0;
+            long millis = 0;
+            for (GarbageCollectorMXBean collector : ManagementFactory.getGarbageCollectorMXBeans()) {
+                count += Math.max(0, collector.getCollectionCount());
+                millis += Math.max(0, collector.getCollectionTime());
+            }
+            return new JvmSample(PoolPressureIntegrationTest.heapKiB(), count, millis);
         }
     }
 

@@ -9,6 +9,8 @@ from ci_scope import PACKAGE, TEST, classify, report_probes
 
 
 class RuntimeSummaryTests(unittest.TestCase):
+    soak = "PROBE_SOAK 5000 41 10 11 10 0 0 4 2 2 0 0 500"
+
     def emit(self, *lines, name="PoolPressureIntegrationTest"):
         suite = ET.Element("testsuite")
         ET.SubElement(suite, "system-out").text = "\n".join(lines)
@@ -17,7 +19,7 @@ class RuntimeSummaryTests(unittest.TestCase):
             return log.getvalue()
 
     def test_only_numeric_fields_are_emitted(self):
-        table = self.emit("unrelated message", "PROBE_DB 11 120 10 4 0 0")
+        table = self.emit(self.soak, "PROBE_DB 11 120 10 4 0 0")
         self.assertNotIn("unrelated", table)
         self.assertIn("| 11 | 120 | 10 | 4 | 0 | 0 |", table)
 
@@ -25,7 +27,7 @@ class RuntimeSummaryTests(unittest.TestCase):
         sample = "PROBE_DB 11 120 10 4 0 0"
         for rows in [(), (sample, sample), (sample + " extra",), ("PROBE_DB 1",)]:
             with self.subTest(rows=rows), self.assertRaises(SystemExit):
-                self.emit(*rows)
+                self.emit(self.soak, *rows)
 
     def test_direct_probe_changes_only_select_the_changed_integration(self):
         for name in ["PoolPressureIntegrationTest", "BrokerRecoveryIntegrationTest"]:
@@ -39,3 +41,19 @@ class RuntimeSummaryTests(unittest.TestCase):
         for rows in [[sample] * 2, [sample] * 4, [sample, sample, sample + " extra"]]:
             with self.assertRaises(SystemExit):
                 self.emit(*rows, name=name)
+
+    def test_pool_report_requires_both_measurements(self):
+        db = "PROBE_DB 11 120 10 4 0 0"
+        for rows in [(db,), (db, self.soak, self.soak), (db, self.soak + " extra")]:
+            with self.assertRaises(SystemExit):
+                self.emit(*rows)
+
+    def test_soak_and_slo_scope(self):
+        pool = TEST / "integration/PoolPressureIntegrationTest.java"
+        self.assertEqual(classify([str(pool)])["soak_seconds"], 300)
+        self.assertNotIn("soak_seconds", classify(["build.gradle"]))
+        plan = classify(["scripts/slo.py", "scripts/test_slo.py"])
+        self.assertEqual(plan["mode"], "scoped")
+        self.assertFalse(plan.get("observability"))
+        self.assertEqual(plan["test"] + plan["integrationTest"], [])
+        self.assertEqual(classify(["scripts/slo.py", "build.gradle"])["mode"], "full")

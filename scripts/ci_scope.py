@@ -94,9 +94,14 @@ def test_classes(root):
 def classify(paths, root=Path(".")):
     paths = list(paths)
     checks = Path("ops/observability")
-    backend = [p for p in paths if not Path(p).is_relative_to(checks)]
+    python_only = {Path("scripts/slo.py"), Path("scripts/test_slo.py")}
+    backend = [p for p in paths if Path(p) not in python_only and not Path(p).is_relative_to(checks)]
     plan = backend_plan(backend, root)
-    if len(backend) != len(paths) or any(Path(p).name in {
+    if TEST / "integration/PoolPressureIntegrationTest.java" in map(Path, paths):
+        plan["soak_seconds"] = 300
+    if plan["mode"] == "docs" and len(backend) != len(paths):
+        plan["mode"] = "scoped"
+    if any(Path(p).is_relative_to(checks) or Path(p).name in {
             "LoopbackMetrics.java", "ci_scope.py", "test_observability.py"} for p in paths):
         if plan["mode"] == "docs":
             plan["mode"] = "scoped"
@@ -208,18 +213,21 @@ def report_restore(suites):
 
 
 # Each sample is emitted by a dedicated test. Do not publish arbitrary test output.
-PROBES = {
-    "config.JvmPressureTest": ("PROBE_JVM", "heap_before_KiB heap_high_KiB rss_KiB gc_count gc_ms batch_p95_us batch_p99_us"),
-    "config.SchedulerPressureTest": ("PROBE_SCHED", "normal_us blocked_us isolated_us recovery_us busy_us window_us"),
-    "integration.PoolPressureIntegrationTest": ("PROBE_DB", "normal_p95_us saturated_p95_us recovery_p95_us peak_waiters final_active final_waiters"),
-    "integration.BrokerRecoveryIntegrationTest": ("PROBE_KAFKA", "records baseline_us paused_us recovery_us resumed_us"),
-    "integration.CombinedPressureIntegrationTest": ("PROBE_COMBINED", "records paused_us db_batch_us peak_waiters recovery_us final_lag heap_before_KiB heap_after_KiB gc_count gc_ms"),
-}
+PROBES = (
+    ("config.JvmPressureTest", "PROBE_JVM", "heap_before_KiB heap_high_KiB rss_KiB gc_count gc_ms batch_p95_us batch_p99_us"),
+    ("config.SchedulerPressureTest", "PROBE_SCHED", "normal_us blocked_us isolated_us recovery_us busy_us window_us"),
+    ("integration.PoolPressureIntegrationTest", "PROBE_DB", "normal_p95_us saturated_p95_us recovery_p95_us peak_waiters final_active final_waiters"),
+    ("integration.BrokerRecoveryIntegrationTest", "PROBE_KAFKA", "records baseline_us paused_us recovery_us resumed_us"),
+    ("integration.CombinedPressureIntegrationTest", "PROBE_COMBINED", "records paused_us db_batch_us peak_waiters recovery_us final_lag heap_before_KiB heap_after_KiB gc_count gc_ms"),
+    ("integration.PoolPressureIntegrationTest", "PROBE_SOAK",
+     "elapsed_ms queries heap_before_KiB heap_peak_KiB heap_after_KiB gc_count gc_ms "
+     "peak_threads peak_active peak_waiters final_active final_waiters recovery_p95_us"),
+)
 
 
 def report_probes(suites):
     lines = []
-    for suffix, (marker, labels) in PROBES.items():
+    for suffix, marker, labels in PROBES:
         suite = suites.get(f"{PACKAGE}.{suffix}")
         if suite is None:
             continue
@@ -251,7 +259,10 @@ def run(profile, plan):
     command = ["./gradlew", "--no-daemon", "--stacktrace", "--no-parallel", profile]
     for name in selected:
         command += ["--tests", name]
-    subprocess.run(command, check=True)
+    env = os.environ.copy()
+    if profile == "integrationTest" and "soak_seconds" in plan:
+        env.setdefault("COMMERCE_SOAK_SECONDS", str(plan["soak_seconds"]))
+    subprocess.run(command, check=True, env=env)
 
     results = Path("build/test-results") / profile
     suites = {suite.attrib["name"]: suite for path in sorted(results.glob("TEST-*.xml"))
