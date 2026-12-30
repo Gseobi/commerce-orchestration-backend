@@ -5,38 +5,41 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.time.Clock;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * One in-memory verifier per synthetic merchant. Signs a notification to recheck a payment,
+ * One verifier per synthetic merchant. Signs a notification to recheck a payment,
  * never proof of approval. No production registration, provider protocol or payment mutation.
  */
 final class SyntheticPaymentCallbackVerifier {
     enum Result { FIRST_SEEN, DUPLICATE, REJECTED, BUSY }
 
     private static final int WINDOW_SECONDS = 300;
-    private static final int MAX_EVENTS = 1024;
+    static final int MAX_EVENTS = 1024;
+
+    interface Receipts {
+        Result reserve(long merchant, UUID event, long issuedAt, long cutoff, byte[] payloadHash);
+    }
 
     private final long merchantId;
     private final Clock clock;
     private final SecretKeySpec key;
-    private final Map<UUID, Receipt> seen = new HashMap<>();
+    private final Receipts receipts;
 
-    SyntheticPaymentCallbackVerifier(long merchantId, Clock clock, byte[] secret) {
-        if (merchantId <= 0 || clock == null || secret == null || secret.length < 32) {
+    SyntheticPaymentCallbackVerifier(long merchantId, Clock clock, byte[] secret, Receipts receipts) {
+        if (receipts == null || merchantId <= 0 || clock == null || secret == null || secret.length < 32) {
             throw new IllegalArgumentException("Invalid synthetic callback configuration");
         }
         this.merchantId = merchantId;
         this.clock = clock;
+        this.receipts = receipts;
         this.key = new SecretKeySpec(secret, "HmacSHA256");
     }
 
     // Reconstruct from the trusted local payment rather than consuming callback-supplied fields.
-    synchronized Result verify(Candidate expected, UUID event, long issuedAt, byte[] signature) {
+    Result verify(Candidate expected, UUID event, long issuedAt, byte[] signature) {
         long now = clock.instant().getEpochSecond();
         if (expected == null || expected.merchantId() != merchantId || expected.orderId() <= 0
                 || expected.paymentId() <= 0 || !"KRW".equals(expected.currency()) || expected.amount() == null
@@ -56,18 +59,13 @@ final class SyntheticPaymentCallbackVerifier {
         if (!MessageDigest.isEqual(digest, signature)) {
             return Result.REJECTED;
         }
-        Receipt previous = seen.get(event);
-        if (previous != null && previous.expiresAt() >= now) {
-            return MessageDigest.isEqual(previous.digest(), digest) ? Result.DUPLICATE : Result.REJECTED;
+        // Do not retain the signature itself. The canonical payload is independent of key rotation.
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(body.getBytes(StandardCharsets.UTF_8));
+            return receipts.reserve(merchantId, event, issuedAt, now - WINDOW_SECONDS, hash);
+        } catch (GeneralSecurityException unavailable) {
+            throw new IllegalStateException("Synthetic receipt digest unavailable", unavailable);
         }
-        if (seen.size() >= MAX_EVENTS) {
-            seen.values().removeIf(receipt -> receipt.expiresAt() < now);
-            if (seen.size() >= MAX_EVENTS) {
-                return Result.BUSY;
-            }
-        }
-        seen.put(event, new Receipt(issuedAt + WINDOW_SECONDS, digest));
-        return Result.FIRST_SEEN;
     }
 
     private byte[] authenticate(String body) {
@@ -79,6 +77,4 @@ final class SyntheticPaymentCallbackVerifier {
             throw new IllegalStateException("Synthetic verifier unavailable", unavailable);
         }
     }
-
-    private record Receipt(long expiresAt, byte[] digest) {}
 }

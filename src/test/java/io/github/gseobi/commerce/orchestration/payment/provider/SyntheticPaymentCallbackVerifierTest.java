@@ -21,7 +21,7 @@ class SyntheticPaymentCallbackVerifierTest {
     private static final byte[] SECRET = new byte[32];
     private static final Candidate PAYMENT = new Candidate(1, 2, 3, new BigDecimal("400.00"), "KRW");
     private final SyntheticPaymentCallbackVerifier verifier = new SyntheticPaymentCallbackVerifier(
-            1, Clock.fixed(Instant.ofEpochSecond(NOW), ZoneOffset.UTC), SECRET);
+            1, Clock.fixed(Instant.ofEpochSecond(NOW), ZoneOffset.UTC), SECRET, new TestReceipts());
 
     @Test
     void invalidSignatureAndBindingMismatchDoNotReserveEvent() throws Exception {
@@ -78,5 +78,22 @@ class SyntheticPaymentCallbackVerifierTest {
         mac.init(new SecretKeySpec(SECRET, "HmacSHA256"));
         String body = "synthetic-recheck-v1|1|2|3|" + amount + "|KRW|" + id + "|" + timestamp;
         return mac.doFinal(body.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static final class TestReceipts implements SyntheticPaymentCallbackVerifier.Receipts {
+        private final java.util.Map<UUID, byte[]> events = new java.util.HashMap<>();
+
+        @Override
+        public synchronized SyntheticPaymentCallbackVerifier.Result reserve(long merchant, UUID event,
+                long issuedAt, long cutoff, byte[] hash) {
+            if (events.containsKey(event)) {
+                return java.util.Arrays.equals(events.get(event), hash) ? DUPLICATE : REJECTED;
+            }
+            if (events.size() >= SyntheticPaymentCallbackVerifier.MAX_EVENTS) {
+                return BUSY;
+            }
+            events.put(event, hash);
+            return FIRST_SEEN;
+        }
     }
 }
