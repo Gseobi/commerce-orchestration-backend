@@ -39,9 +39,11 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
     private final TenantOrderWriteRepository orders;
     private final TenantOrderQuery query;
     private final OrderAdmission admission;
+    private final OrderCommandMetrics metrics;
 
     @Override
     public TenantOrderView create(Long merchantId, CreateTenantOrderCommand command) {
+        metrics.begin();
         validateCreation(merchantId, command);
         var store = stores.lockActiveStore(merchantId, command.storeId());
         long orderId = orders.insert(merchantId, command, store.timezone(), store.recoveryPolicy());
@@ -51,6 +53,7 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
 
     @Override
     public TenantOrderView createIdempotently(Long merchantId, UUID requestId, CreateTenantOrderCommand command) {
+        metrics.begin();
         validateCreation(merchantId, command);
         requireRequestId(requestId);
 
@@ -79,6 +82,7 @@ class TenantOrderCommandService implements TenantOrderCommands, TenantOrderPayme
 
     @Override
     public TenantLineOrderView createLineOrder(Long merchantId, UUID requestId, CreateTenantLineOrderCommand command) {
+        metrics.begin();
         if (command == null) {
             throw new IllegalArgumentException("Order command is required.");
         }

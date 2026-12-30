@@ -93,6 +93,13 @@ final class LoopbackMetrics implements AutoCloseable {
             text.append("commerce_kafka_publish_total{outcome=\"").append(outcome)
                     .append("\"} ").append(count).append('\n');
         }
+        for (String outcome : new String[]{"fast", "slow", "failed"}) {
+            var counter = registry.find("commerce.order.commands").tag("outcome", outcome).counter();
+            if (counter != null) {
+                text.append("commerce_order_commands_total{outcome=\"").append(outcome)
+                        .append("\"} ").append(counter.count()).append('\n');
+            }
+        }
         return text.toString();
     }
 
