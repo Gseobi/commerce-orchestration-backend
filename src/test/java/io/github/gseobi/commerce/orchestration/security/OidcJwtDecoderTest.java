@@ -39,7 +39,8 @@ class OidcJwtDecoderTest {
 
     @Test
     void rejectsOversizedTokensAndInvalidIdentifiersBeforeFetchingKeys() throws Exception {
-        for (String subject : java.util.List.of("x".repeat(121), " actor", "actor ", "a\nb")) {
+        for (String subject : java.util.List.of("x".repeat(121), " actor", "actor ", "a\nb",
+                "\u00a0actor", "actor\u202f", "\u2007")) {
             String token = fixture.token(fixture.claims().subject(subject).build(), fixture.key, "at+jwt");
             assertThatThrownBy(() -> decoder.decode(token)).isInstanceOf(JwtException.class);
         }

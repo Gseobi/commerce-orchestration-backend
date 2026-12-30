@@ -28,6 +28,8 @@ class MerchantAccessService implements MerchantAccessApplication {
         }
         MerchantMembership membership = membershipRepository
                 .findByMerchantIdAndActorIdAndActiveTrue(merchantId, actorId)
+                .filter(row -> row.isActive() && merchantId.equals(row.getMerchantId())
+                        && actorId.equals(row.getActorId()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN));
         if (!membership.getRole().permissions().contains(permission)) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
