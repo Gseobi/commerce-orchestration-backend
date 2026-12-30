@@ -63,6 +63,27 @@ class ShipmentPreparationService implements ShipmentPreparation {
 
     @Override
     @Transactional
+    public boolean advance(long merchantId, String trustedActor, long orderId, long shipmentId, Status target) {
+        var actor = access.authorize(merchantId, trustedActor, MerchantPermission.WRITE);
+        if (orderId <= 0 || shipmentId <= 0 || (target != Status.IN_TRANSIT && target != Status.DELIVERED)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST);
+        }
+        String transition = target == Status.IN_TRANSIT ? """
+                update tenant_shipments set status = 'IN_TRANSIT', dispatched_by = ?
+                where merchant_id = ? and order_id = ? and id = ? and status = 'PREPARED'
+                """ : """
+                update tenant_shipments set status = 'DELIVERED', delivered_by = ?
+                where merchant_id = ? and order_id = ? and id = ? and status = 'IN_TRANSIT'
+                """;
+        int changed = jdbc.update(transition, actor.actorId(), merchantId, orderId, shipmentId);
+        return changed == 1 || Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(select 1 from tenant_shipments
+                    where merchant_id = ? and order_id = ? and id = ? and status = ?)
+                """, Boolean.class, merchantId, orderId, shipmentId, target.name()));
+    }
+
+    @Override
+    @Transactional
     public boolean cancel(long merchantId, String trustedActor, long shipmentId, UUID cancellationId) {
         var actor = access.authorize(merchantId, trustedActor, MerchantPermission.WRITE);
         if (shipmentId <= 0 || cancellationId == null) {

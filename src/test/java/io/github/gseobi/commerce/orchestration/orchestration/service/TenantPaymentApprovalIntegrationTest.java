@@ -421,6 +421,47 @@ class TenantPaymentApprovalIntegrationTest extends TestcontainersIntegrationSupp
     }
 
     @Test
+    void deliveryMilestonesCommitBothAudienceIntentsOnlyOnce(
+            @Autowired ShipmentPreparation shipping, @Autowired MerchantMembershipRepository memberships) {
+        var payment = preparedLine().payment();
+        long merchant = payment.merchant();
+        long order = payment.order();
+        long foreign = merchants.registerMerchant(new MerchantRegistrationCommand("B", "B", "UTC")).id();
+        memberships.saveAndFlush(new MerchantMembership(merchant, "operator", MembershipRole.OPERATOR));
+        memberships.saveAndFlush(new MerchantMembership(foreign, "operator", MembershipRole.OPERATOR));
+        memberships.saveAndFlush(new MerchantMembership(merchant, "viewer", MembershipRole.VIEWER));
+        when(verifier.verify(any())).thenAnswer(invocation ->
+                Optional.of(new Evidence(invocation.getArgument(0), "fixture-line-approved")));
+        confirm(payment);
+        long id = shipping.prepare(merchant, "operator", order, UUID.randomUUID()).shipmentId();
+        var transit = ShipmentPreparation.Status.IN_TRANSIT;
+        var delivered = ShipmentPreparation.Status.DELIVERED;
+        String intents = """
+                select milestone || ':' || audience from tenant_delivery_intents
+                where merchant_id = ? and order_id = ? and shipment_id = ?
+                """;
+        assertError(() -> shipping.advance(merchant, "viewer", order, id, transit), ErrorCode.FORBIDDEN);
+        assertThat(shipping.advance(foreign, "operator", order, id, transit)).isFalse();
+        assertThat(shipping.advance(merchant, "operator", order + 1, id, transit)).isFalse();
+        assertThat(shipping.advance(merchant, "operator", order, id, delivered)).isFalse();
+        transactions.executeWithoutResult(tx -> {
+            assertThat(shipping.advance(merchant, "operator", order, id, transit)).isTrue();
+            assertThat(jdbc.queryForList(intents, String.class, merchant, order, id)).hasSize(2);
+            tx.setRollbackOnly();
+        });
+        assertThat(jdbc.queryForList(intents, String.class, merchant, order, id)).isEmpty();
+        assertThat(shipping.advance(merchant, "operator", order, id, transit)).isTrue();
+        assertThat(shipping.advance(merchant, "operator", order, id, transit)).isTrue();
+        assertThat(shipping.cancel(merchant, "operator", id, UUID.randomUUID())).isFalse();
+        assertThat(shipping.advance(merchant, "operator", order, id, delivered)).isTrue();
+        assertThat(shipping.advance(merchant, "operator", order, id, delivered)).isTrue();
+        assertThat(shipping.advance(merchant, "operator", order, id, transit)).isFalse();
+        assertThat(shipping.status(merchant, "viewer", id)).contains(delivered);
+        assertThat(jdbc.queryForList(intents, String.class, merchant, order, id)).containsExactlyInAnyOrder(
+                "IN_TRANSIT:CUSTOMER", "IN_TRANSIT:MERCHANT", "DELIVERED:CUSTOMER", "DELIVERED:MERCHANT");
+    }
+
+    @Test
     void cancellingShipmentIsScopedAndDoesNotReversePaymentOrInventory(
             @Autowired ShipmentPreparation shipping, @Autowired MerchantMembershipRepository memberships) {
         var line = preparedLine();

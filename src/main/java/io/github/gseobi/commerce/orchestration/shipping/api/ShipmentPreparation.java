@@ -14,7 +14,10 @@ public interface ShipmentPreparation {
     /** Local checks only. Neither outcome authorizes dispatch. */
     RedispatchCheck checkRedispatch(long merchantId, String trustedActor, long orderId, long shipmentId);
 
-    enum Status { PREPARED, CANCELLED }
+    enum Status { PREPARED, CANCELLED, IN_TRANSIT, DELIVERED }
+
+    /** Internal operator confirmation only. A duplicate of the current milestone is a no-op. */
+    boolean advance(long merchantId, String trustedActor, long orderId, long shipmentId, Status target);
 
     Optional<Status> status(long merchantId, String trustedActor, long shipmentId);
 
